@@ -79,12 +79,12 @@ class TestPhase4(DockCase):
         self.enable(True)
         b = self.booking(carrier_id=self.partner.id)
         old = (b.dock_id.id, b.planned_start, b.planned_end, b.reschedule_count)
-        b._reschedule(self.loading, '2027-01-04 11:00:00', '2027-01-04 12:00:00', 'Internal secret reason', old)
+        b._reschedule(self.unloading, '2027-01-04 11:00:00', '2027-01-04 12:00:00', 'Internal secret reason', old)
         self.process()
         self.assertEqual(self.notes(b, 'confirmed').state, 'skipped')
         n = self.notes(b, 'rescheduled')
         self.assertEqual(n.state, 'queued')
-        for value in ('09:00 UTC', '11:00 UTC', 'BOTH', 'LOAD'):
+        for value in ('09:00 UTC', '11:00 UTC', 'BOTH', 'UNLOAD'):
             self.assertIn(value, n.snapshot_html)
         self.assertNotIn('Internal secret', n.mail_mail_id.body_html)
 
@@ -287,7 +287,7 @@ class TestPhase4(DockCase):
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             self.schedule.write({'notification_owner_id': self.users['unauthorized'].id})
         other_user = self.users['operator']
-        other_user.write({'company_ids': [Command.set(self.company_b.ids)]})
+        other_user.write({'company_id': self.company_b.id, 'company_ids': [Command.set(self.company_b.ids)]})
         with self.assertRaises(ValidationError), self.env.cr.savepoint():
             self.schedule.write({'notification_owner_id': other_user.id})
         self.enable()

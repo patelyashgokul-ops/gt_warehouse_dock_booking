@@ -8,3 +8,4 @@ from . import test_operations
 from . import test_operations_concurrency
 
 from . import test_phase4
+from . import test_notification_concurrency
