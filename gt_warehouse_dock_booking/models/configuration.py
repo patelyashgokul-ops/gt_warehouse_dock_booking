@@ -95,6 +95,9 @@ class StockLocation(models.Model):
         if {'company_id', 'location_id', 'usage'} & vals.keys():
             # Include ancestors: moving an ancestor must not invalidate a mapped dock.
             descendants = self.sudo().with_context(active_test=False).search([('id', 'child_of', self.ids)])
+            warehouses = self.env['stock.warehouse'].sudo().with_context(active_test=False).search([
+                ('view_location_id', 'parent_of', descendants.ids)])
+            self.env['gt.dock.door']._lock_warehouses(warehouses)
             if self.env['gt.dock.door'].sudo().with_context(active_test=False).search_count([('location_id', 'in', descendants.ids)]):
                 raise ValidationError(_('Locations mapped to docks and their ancestors cannot be reparented or change company/type.'))
         return super().write(vals)

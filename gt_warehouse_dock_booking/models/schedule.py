@@ -130,16 +130,18 @@ class DockScheduleLine(models.Model):
         if any({'company_id', 'warehouse_id'} & v.keys() for v in vals_list):
             raise ValidationError(_('Working period company and warehouse are inherited from the schedule.'))
         result = super().create(vals_list)
-        for schedule in schedules:
-            schedule.message_post(body=_('Working periods added.'))
+        for line in result:
+            line.schedule_id.message_post(body=_('Working period added: %s', str(line.read([
+                'weekday', 'opening_time', 'closing_time', 'active'])[0])))
         return result
 
     def write(self, vals):
         if {'schedule_id', 'company_id', 'warehouse_id'} & vals.keys():
             raise ValidationError(_('Working periods cannot be reassigned. Archive and add a new period.'))
+        previous = self.read(['weekday', 'opening_time', 'closing_time', 'active'])
         result = super().write(vals)
-        for schedule in self.schedule_id:
-            schedule.message_post(body=_('Working periods changed: %s', str(vals)))
+        for line, old in zip(self, previous):
+            line.schedule_id.message_post(body=_('Working period changed from %(old)s to %(new)s', old=str(old), new=str(vals)))
         return result
 
     @api.constrains('schedule_id', 'weekday', 'opening_time', 'closing_time', 'active')
