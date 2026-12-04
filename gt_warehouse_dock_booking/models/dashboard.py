@@ -29,6 +29,7 @@ class DockDashboard(models.AbstractModel):
         self._authorize()
         warehouses = self.env['stock.warehouse'].search([('company_id', 'in', self.env.companies.ids)])
         docks = self.env['gt.dock.door'].with_context(active_test=False).search([('warehouse_id', 'in', warehouses.ids)])
+        warehouses = warehouses.filtered(lambda w: w.id in set(docks.warehouse_id.ids))
         Booking = self.env['gt.dock.booking']
         domain = [('company_id', 'in', self.env.companies.ids)]
         carriers = Booking._read_group(domain + [('carrier_id', '!=', False)], ['carrier_id'], [], limit=1000)
@@ -59,6 +60,9 @@ class DockDashboard(models.AbstractModel):
                 raise AccessError('Invalid or inaccessible reporting scope.')
             return records
         whs = selected('stock.warehouse', 'warehouse_ids', domain)
+        if not filters.get('warehouse_ids'):
+            configured = self.env['gt.dock.door'].with_context(active_test=False).search(domain).warehouse_id
+            whs = whs & configured
         docks = selected('gt.dock.door', 'dock_ids', domain + [('warehouse_id', 'in', whs.ids)])
         if len(docks) > 500:
             raise ValidationError('Limit reports to 500 physical docks.')
