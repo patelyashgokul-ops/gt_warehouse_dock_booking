@@ -53,12 +53,12 @@ class NotificationSchedule(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         if any('default_' + k in self.env.context or any(k in v for v in vals_list) for k in ('notification_scan_id', 'notification_event_scan_id')):
-            raise AccessError(_('The notification scan cursor is internal.'))
+            raise AccessError(self.env._('The notification scan cursor is internal.'))
         return super().create(vals_list)
 
     def write(self, vals):
         if {'notification_scan_id', 'notification_event_scan_id'} & vals.keys():
-            raise AccessError(_('The notification scan cursor is internal.'))
+            raise AccessError(self.env._('The notification scan cursor is internal.'))
         return super().write(vals)
 
     @api.constrains('notification_owner_id', 'notification_manager_ids', 'notification_partner_ids', 'company_id')
@@ -69,10 +69,10 @@ class NotificationSchedule(models.Model):
                         or not any(user.has_group(ROLES + 'group_dock_' + role)
                                    for role in ('scheduler', 'gate_operator', 'operator', 'manager'))
                         or (user in s.notification_manager_ids and not user.has_group(MANAGER))):
-                    raise ValidationError(_('Notification recipients must be authorized internal dock users in the warehouse company.'))
+                    raise ValidationError(self.env._('Notification recipients must be authorized internal dock users in the warehouse company.'))
             for p in s.notification_partner_ids:
                 if (p.company_id and p.company_id != s.company_id) or not p.active or not email_normalize(p.email) or any(c in p.email for c in '\r\n'):
-                    raise ValidationError(_('External contacts require a valid single email and a compatible company.'))
+                    raise ValidationError(self.env._('External contacts require a valid single email and a compatible company.'))
 
 
 class DockNotification(models.Model):
@@ -119,13 +119,13 @@ class DockNotification(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        raise AccessError(_('Notifications are created only by authorized business services.'))
+        raise AccessError(self.env._('Notifications are created only by authorized business services.'))
 
     def write(self, vals):
-        raise AccessError(_('Notification evidence is managed by its processor.'))
+        raise AccessError(self.env._('Notification evidence is managed by its processor.'))
 
     def unlink(self):
-        raise AccessError(_('Notification history cannot be deleted.'))
+        raise AccessError(self.env._('Notification history cannot be deleted.'))
 
     def _set(self, **vals):
         return super(DockNotification, self.sudo()).write(vals)
@@ -137,7 +137,7 @@ class DockNotification(models.Model):
         existing = self.sudo().search([('deduplication_key', '=', key)], limit=1)
         if existing:
             return existing
-        summary = _('Dock appointment %s — %s', booking.name, kind.replace('_', ' '))
+        summary = self.env._('Dock appointment %s — %s', booking.name, kind.replace('_', ' '))
         vals = dict(company_id=booking.company_id.id, warehouse_id=booking.warehouse_id.id,
             booking_id=booking.id, event_id=event.id if event else False,
             notification_type=kind, episode_identity=str(episode), channel=channel,
@@ -145,24 +145,24 @@ class DockNotification(models.Model):
             recipient_user_id=user.id if user else False, recipient_partner_id=partner.id if partner else False,
             recipient_email=email_normalize(partner.email) if partner else False,
             condition_active=channel == 'activity', state='pending' if user or partner else 'skipped',
-            last_error=False if user or partner else _('No authorized recipient configured.'))
+            last_error=False if user or partner else self.env._('No authorized recipient configured.'))
         if event:
             def local(value):
                 if not value: return ''
                 import pytz
                 return pytz.UTC.localize(value).astimezone(pytz.timezone(event.warehouse_timezone or 'UTC')).strftime('%Y-%m-%d %H:%M %Z')
-            content = [( _('Company'), booking.company_id.name), (_('Appointment'), event.booking_reference),
-                       (_('Warehouse'), event.warehouse_label), (_('Warehouse timezone'), event.warehouse_timezone),
-                       (_('Vehicle'), (event.operational_snapshot or {}).get('vehicle_registration', '')),
-                       (_('Operation'), booking.operation_type)]
+            content = [( self.env._('Company'), booking.company_id.name), (self.env._('Appointment'), event.booking_reference),
+                       (self.env._('Warehouse'), event.warehouse_label), (self.env._('Warehouse timezone'), event.warehouse_timezone),
+                       (self.env._('Vehicle'), (event.operational_snapshot or {}).get('vehicle_registration', '')),
+                       (self.env._('Operation'), booking.operation_type)]
             if kind in ('rescheduled', 'cancelled'):
-                content += [(_('Previous dock'), event.previous_dock_label),
-                            (_('Previous start'), local(event.previous_planned_start)), (_('Previous end'), local(event.previous_planned_end))]
+                content += [(self.env._('Previous dock'), event.previous_dock_label),
+                            (self.env._('Previous start'), local(event.previous_planned_start)), (self.env._('Previous end'), local(event.previous_planned_end))]
             if kind != 'cancelled':
-                content += [(_('Dock'), event.new_dock_label), (_('Start'), local(event.new_planned_start)), (_('End'), local(event.new_planned_end))]
+                content += [(self.env._('Dock'), event.new_dock_label), (self.env._('Start'), local(event.new_planned_start)), (self.env._('End'), local(event.new_planned_end))]
             vals['snapshot_html'] = Markup('<div>%s<p>%s</p></div>') % (Markup('').join(
                 Markup('<p><strong>%s:</strong> %s</p>') % (label, value or '') for label, value in content),
-                _('Contact the warehouse to coordinate this appointment.'))
+                self.env._('Contact the warehouse to coordinate this appointment.'))
         return super(DockNotification, self.sudo()).create(vals)
 
     @api.model
@@ -229,7 +229,7 @@ class DockNotification(models.Model):
 
     def _resolve(self, cutoff):
         if self.mail_activity_id.exists():
-            self.mail_activity_id.action_feedback(feedback=_('Dock condition resolved.'))
+            self.mail_activity_id.action_feedback(feedback=self.env._('Dock condition resolved.'))
         self._set(condition_active=False, resolved_datetime=cutoff,
                   state='skipped' if self.state in ('pending', 'failed') else self.state,
                   next_retry_datetime=False)
@@ -292,7 +292,7 @@ class DockNotification(models.Model):
         self.ensure_one()
         if not self._eligible(cutoff):
             if self.channel == 'activity': self._resolve(cutoff)
-            self._set(state='skipped', last_error=_('Disabled, obsolete, or no longer authorized.'), next_retry_datetime=False)
+            self._set(state='skipped', last_error=self.env._('Disabled, obsolete, or no longer authorized.'), next_retry_datetime=False)
             return
         if self.channel == 'email':
             template = self.env.ref(ROLES + 'mail_template_dock_' + self.notification_type)
@@ -306,10 +306,10 @@ class DockNotification(models.Model):
             b = self.booking_id
             note = Markup('<p>%s</p><p>%s | %s</p><p>%s</p><p>%s</p>') % (
                 self.summary, b.vehicle_registration, b.dock_id.display_name,
-                _('Waiting: %s minutes; overrun: %s minutes. Threshold: %s minutes.',
+                self.env._('Waiting: %s minutes; overrun: %s minutes. Threshold: %s minutes.',
                     metrics['live_waiting_minutes'] if metrics['live_waiting_minutes'] is not None else '—',
                     metrics['live_overrun_minutes'] if metrics['live_overrun_minutes'] is not None else '—', b.effective_waiting_threshold),
-                _('Review the appointment and coordinate the authorized operation. Automation does not change its state.'))
+                self.env._('Review the appointment and coordinate the authorized operation. Automation does not change its state.'))
             activity = self.env['mail.activity'].with_context(mail_activity_quick_update=True).create(dict(
                 res_model_id=self.env['ir.model']._get_id('gt.dock.booking'), res_id=b.id,
                 activity_type_id=self.env.ref('mail.mail_activity_data_todo').id,
@@ -343,7 +343,7 @@ class DockNotification(models.Model):
                     # Do not persist arbitrary exception text, credentials or rendered bodies.
                     n._set(state='failed', attempt_count=attempt, last_attempt_datetime=cutoff,
                         next_retry_datetime=cutoff + timedelta(minutes=5 * attempt) if attempt < 3 else False,
-                        last_error=_('Notification preparation failed. Manager: review recipient, template and mail configuration.'))
+                        last_error=self.env._('Notification preparation failed. Manager: review recipient, template and mail configuration.'))
             for n in queued:
                 if n.channel == 'activity':
                     if not n.mail_activity_id.exists() or not n.mail_activity_id.active:
@@ -351,18 +351,18 @@ class DockNotification(models.Model):
                 elif n.mail_mail_id.state == 'sent':
                     n._set(state='completed')  # SMTP accepted, not inbox delivery/read
                 elif n.mail_mail_id.state in ('exception', 'cancel'):
-                    n._set(state='failed', attempt_count=3, last_error=_('Mail queue failed or cancelled. Review outgoing mail; automatic resend is disabled.'))
+                    n._set(state='failed', attempt_count=3, last_error=self.env._('Mail queue failed or cancelled. Review outgoing mail; automatic resend is disabled.'))
                 elif not n.mail_mail_id:
-                    n._set(state='failed', attempt_count=3, last_error=_('Mail queue evidence missing; delivery is uncertain. Do not resend without review.'))
+                    n._set(state='failed', attempt_count=3, last_error=self.env._('Mail queue evidence missing; delivery is uncertain. Do not resend without review.'))
 
     def action_retry_preparation(self):
-        if not self.env.user.has_group(MANAGER): raise AccessError(_('Only Dock Managers can retry preparation.'))
+        if not self.env.user.has_group(MANAGER): raise AccessError(self.env._('Only Dock Managers can retry preparation.'))
         self.check_access('read')
         self.env['gt.dock.door']._lock_warehouses(self.warehouse_id)
         self.invalidate_recordset()
         for n in self:
             if n.state != 'failed' or n.mail_mail_id or n.queued_datetime:
-                raise ValidationError(_('Only failed preparation with no prior queue creation can be retried. Review uncertain delivery in the standard mail queue.'))
+                raise ValidationError(self.env._('Only failed preparation with no prior queue creation can be retried. Review uncertain delivery in the standard mail queue.'))
             n._set(state='pending', attempt_count=0, next_retry_datetime=False, last_error=False)
         return True
 
@@ -420,7 +420,7 @@ class NotificationMail(models.Model):
             if (not n._eligible(cutoff) or mail.email_to != n.recipient_email or mail.email_cc
                     or mail.recipient_ids or mail.recipient_cc_ids):
                 mail.write({'state': 'cancel'})
-                n._set(state='skipped', last_error=_('Suppressed before dispatch: obsolete or unauthorized instructions.'))
+                n._set(state='skipped', last_error=self.env._('Suppressed before dispatch: obsolete or unauthorized instructions.'))
                 allowed -= mail
         return allowed
 
