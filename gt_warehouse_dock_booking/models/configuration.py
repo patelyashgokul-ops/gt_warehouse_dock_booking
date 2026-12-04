@@ -8,6 +8,11 @@ class DockConfiguration(models.AbstractModel):
     _name = 'gt.dock.configuration.mixin'
     _description = 'Dock configuration authorization and transaction serialization'
 
+    def _notify_get_recipients(self, message, **kwargs):
+        # Phase 1 chatter is an internal audit trail. Email/Inbox notifications are
+        # deliberately deferred to Phase 4, including validation of recipient scope.
+        return []
+
     def _require_manager(self):
         if not self.env.su and not self.env.user.has_group('gt_warehouse_dock_booking.group_dock_manager'):
             raise AccessError(_('Only Dock Managers may change dock configuration.'))
@@ -32,6 +37,9 @@ class DockConfiguration(models.AbstractModel):
     def create(self, vals_list):
         self._require_manager()
         self.check_access('create')
+        default_warehouse = self.default_get(['warehouse_id']).get('warehouse_id')
+        vals_list = [dict(v, warehouse_id=v.get('warehouse_id', default_warehouse))
+                     if self._name != 'gt.dock.schedule.line' else v for v in vals_list]
         warehouses = self.env['stock.warehouse'].browse(
             sorted({v['warehouse_id'] for v in vals_list if v.get('warehouse_id')})
         )

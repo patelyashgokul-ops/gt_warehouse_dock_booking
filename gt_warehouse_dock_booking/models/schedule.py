@@ -122,6 +122,8 @@ class DockScheduleLine(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         self._require_manager()
+        default_schedule = self.default_get(['schedule_id']).get('schedule_id')
+        vals_list = [dict(v, schedule_id=v.get('schedule_id', default_schedule)) for v in vals_list]
         schedules = self.env['gt.dock.schedule'].browse(sorted({v['schedule_id'] for v in vals_list if v.get('schedule_id')}))
         schedules.check_access('write')
         self._lock_warehouses(schedules.warehouse_id)
