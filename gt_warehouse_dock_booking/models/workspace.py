@@ -40,9 +40,8 @@ class DockWorkspace(models.TransientModel):
     end_datetime = fields.Datetime(required=True, default=lambda self: fields.Datetime.now() + timedelta(days=1))
     operation_type = fields.Selection([('loading', 'Loading'), ('unloading', 'Unloading')])
     booking_type = fields.Selection([('scheduled', 'Scheduled'), ('walk_in', 'Walk-in')])
-    state = fields.Selection(related='booking_filter_id.state', readonly=False)
-    # The selection is shared with the authoritative booking model below in fields_get.
-    booking_filter_id = fields.Many2one('gt.dock.booking', invisible=True)
+    state = fields.Selection([(s, s.replace('_', ' ').title()) for s in
+        ('draft', 'confirmed', 'arrived', 'in_progress', 'operation_completed', 'departed', 'cancelled', 'no_show')])
     responsible_user_id = fields.Many2one('res.users')
     carrier_id = fields.Many2one('res.partner')
     vehicle_registration = fields.Char()
@@ -101,7 +100,7 @@ class DockWorkspace(models.TransientModel):
         working = bool(schedule and schedule.covers_interval(cutoff, cutoff + timedelta(microseconds=1)))
         # Planned availability is interval validation through the existing service, not occupancy.
         available = {operation: set(Booking.find_available_docks(self.warehouse_id.id, operation, self.start_datetime, self.end_datetime))
-                     for operation in ([self.operation_type] if self.operation_type else ['loading', 'unloading'])}
+                     for operation in ([self.operation_type] if self.operation_type else ['loading', 'unloading'])} if schedule else {}
         metrics = (planned | waiting | exceptions | occupants)._operational_metrics_at(cutoff)
         by_dock = {b.dock_id.id: b for b in occupants}
         def table(title, headings, rows, more=False):

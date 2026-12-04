@@ -1,0 +1,25 @@
+<odoo noupdate="1">
+  <record id="mail_template_dock_confirmed" model="mail.template">
+    <field name="name">Dock Appointment Confirmed</field><field name="model_id" ref="model_gt_dock_notification"/>
+    <field name="subject">Dock Appointment Confirmed — {{ object.booking_id.name }}</field>
+    <field name="email_from">{{ object.company_id.email_formatted or user.email_formatted }}</field>
+    <field name="body_html" type="html"><div><h3>Dock appointment confirmed</h3><t t-out="object.snapshot_html"/></div></field>
+    <field name="auto_delete" eval="False"/>
+  </record>
+  <record id="mail_template_dock_rescheduled" model="mail.template">
+    <field name="name">Dock Appointment Rescheduled</field><field name="model_id" ref="model_gt_dock_notification"/>
+    <field name="subject">Dock Appointment Rescheduled — {{ object.booking_id.name }}</field>
+    <field name="email_from">{{ object.company_id.email_formatted or user.email_formatted }}</field>
+    <field name="body_html" type="html"><div><h3>Dock appointment rescheduled</h3><p>Please use the revised appointment below.</p><t t-out="object.snapshot_html"/></div></field>
+    <field name="auto_delete" eval="False"/>
+  </record>
+  <record id="mail_template_dock_cancelled" model="mail.template">
+    <field name="name">Dock Appointment Cancelled</field><field name="model_id" ref="model_gt_dock_notification"/>
+    <field name="subject">Dock Appointment Cancelled — {{ object.booking_id.name }}</field>
+    <field name="email_from">{{ object.company_id.email_formatted or user.email_formatted }}</field>
+    <field name="body_html" type="html"><div><h3>Dock appointment cancelled</h3><p>This dock appointment is cancelled.</p><t t-out="object.snapshot_html"/></div></field>
+    <field name="auto_delete" eval="False"/>
+  </record>
+  <record id="cron_dock_monitor" model="ir.cron"><field name="name">Dock: operational condition monitor</field><field name="model_id" ref="model_gt_dock_notification"/><field name="state">code</field><field name="code">model._cron_monitor()</field><field name="interval_number">5</field><field name="interval_type">minutes</field><field name="user_id" ref="base.user_root"/></record>
+  <record id="cron_dock_notifications" model="ir.cron"><field name="name">Dock: notification preparation and queue outcomes</field><field name="model_id" ref="model_gt_dock_notification"/><field name="state">code</field><field name="code">model._cron_process()</field><field name="interval_number">5</field><field name="interval_type">minutes</field><field name="user_id" ref="base.user_root"/></record>
+</odoo>

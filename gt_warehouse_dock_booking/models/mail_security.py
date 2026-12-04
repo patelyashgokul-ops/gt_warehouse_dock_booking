@@ -4,7 +4,7 @@ from odoo.fields import Domain
 from odoo.exceptions import AccessError
 
 
-DOCK_MODELS = ('gt.dock.door', 'gt.dock.schedule', 'gt.dock.block', 'gt.dock.booking', 'gt.dock.event')
+DOCK_MODELS = ('gt.dock.door', 'gt.dock.schedule', 'gt.dock.block', 'gt.dock.booking', 'gt.dock.event', 'gt.dock.notification')
 
 
 def dock_parent_access(env, model_field):

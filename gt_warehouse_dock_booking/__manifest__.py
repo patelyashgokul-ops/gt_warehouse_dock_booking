@@ -3,7 +3,7 @@
     'summary': 'Vehicle lifecycle, physical dock occupancy and appointment booking',
     'description': 'Warehouse dock configuration and timezone-aware appointment booking, '
                    'transaction-safe planned and actual capacity, vehicle lifecycle, audited corrections and standard transfer links.',
-    'version': '20.0.3.0.0',
+    'version': '20.0.4.0.0',
     'author': 'Golok Technology',
     'support': 'patelyash.gokul@gmail.com',
     'category': 'Supply Chain/Inventory',
@@ -12,7 +12,7 @@
     'currency': 'USD',
     'depends': ['stock', 'mail', 'web'],
     'data': ['security/dock_security.xml', 'security/ir.access.csv',
-             'data/booking_sequence.xml', 'views/dock_views.xml', 'views/booking_views.xml', 'views/operational_views.xml'],
+             'data/booking_sequence.xml', 'data/notification_data.xml', 'views/dock_views.xml', 'views/booking_views.xml', 'views/operational_views.xml', 'views/notification_views.xml', 'views/scheduling_views.xml'],
     'demo': ['data/dock_demo.xml'],
     'application': True,
     'installable': True,

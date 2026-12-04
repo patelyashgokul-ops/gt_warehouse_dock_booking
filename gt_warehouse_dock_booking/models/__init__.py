@@ -8,3 +8,5 @@ from . import booking_wizard
 
 from . import operations
 from . import operational_wizard
+from . import notification
+from . import workspace
