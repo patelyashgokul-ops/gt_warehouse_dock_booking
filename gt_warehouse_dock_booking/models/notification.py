@@ -236,6 +236,7 @@ class DockNotification(models.Model):
 
     @api.model
     def _cron_monitor(self):
+        self = self.with_context(allowed_company_ids=self.env['res.company'].search([]).ids)
         cutoff = fields.Datetime.now()
         self.env['gt.dock.door']._lock_warehouses(self.env['gt.dock.schedule'].search([]).warehouse_id)
         # Explicit company contexts; cursor rotates bounded batches rather than starving later records.
@@ -254,6 +255,7 @@ class DockNotification(models.Model):
 
     @api.model
     def _drain_events(self):
+        self = self.with_context(allowed_company_ids=self.env['res.company'].search([]).ids)
         self.env['gt.dock.door']._lock_warehouses(self.env['gt.dock.schedule'].with_context(active_test=False).search([]).warehouse_id)
         for company in self.env['res.company'].search([]):
             service = self.with_company(company).with_context(allowed_company_ids=[company.id])
@@ -396,3 +398,45 @@ class NotificationEvent(models.Model):
             envelope['late'] = service._owners(b, s).ids
             envelope['late_enabled'] = True
         return super()._record_event(dict(values, notification_envelope=envelope))
+
+
+class NotificationMail(models.Model):
+    _inherit = 'mail.mail'
+
+    def _dock_dispatch_allowed(self):
+        """Last policy check at standard queue dispatch, not merely at preparation."""
+        notifications = self.env['gt.dock.notification'].sudo().search([('mail_mail_id', 'in', self.ids)])
+        scoped = notifications.with_context(allowed_company_ids=notifications.company_id.ids)
+        if scoped:
+            scoped.env['gt.dock.door']._lock_warehouses(scoped.warehouse_id)
+        allowed = self
+        cutoff = fields.Datetime.now()
+        for n in scoped:
+            n.booking_id.invalidate_recordset()
+            n._schedule(n.booking_id).invalidate_recordset()
+            mail = n.mail_mail_id
+            if mail.state != 'outgoing': continue
+            # Also reject administrator edits which broaden the captured recipient.
+            if (not n._eligible(cutoff) or mail.email_to != n.recipient_email or mail.email_cc
+                    or mail.recipient_ids or mail.recipient_cc_ids):
+                mail.write({'state': 'cancel'})
+                n._set(state='skipped', last_error=_('Suppressed before dispatch: obsolete or unauthorized instructions.'))
+                allowed -= mail
+        return allowed
+
+    def _send(self, auto_commit=False, raise_exception=False, smtp_session=None, alias_domain_id=False,
+              mail_server=False, post_send_callback=None):
+        if auto_commit:
+            # Standard Odoo owns per-mail commits. Reacquire/revalidate after each boundary.
+            result = True
+            for mail in self:
+                allowed = mail._dock_dispatch_allowed()
+                if allowed:
+                    result = super(NotificationMail, allowed)._send(auto_commit=auto_commit, raise_exception=raise_exception,
+                        smtp_session=smtp_session, alias_domain_id=alias_domain_id, mail_server=mail_server,
+                        post_send_callback=post_send_callback)
+            return result
+        allowed = self._dock_dispatch_allowed()
+        return super(NotificationMail, allowed)._send(auto_commit=auto_commit, raise_exception=raise_exception,
+            smtp_session=smtp_session, alias_domain_id=alias_domain_id, mail_server=mail_server,
+            post_send_callback=post_send_callback)
