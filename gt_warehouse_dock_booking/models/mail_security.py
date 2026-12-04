@@ -29,6 +29,18 @@ class MailMessage(models.Model):
         return domain & dock_parent_access(self.env, 'model')
 
 
+class MailActivity(models.Model):
+    _inherit = 'mail.activity'
+
+    @api.model
+    def _access_domain(self, operation):
+        domain = super()._access_domain(operation)
+        if self.env.su or domain.is_false():
+            return domain
+        # Standard assignee exceptions cannot widen the dock's parent access.
+        return domain & dock_parent_access(self.env, 'res_model')
+
+
 class IrAttachment(models.Model):
     _inherit = 'ir.attachment'
 
