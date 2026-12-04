@@ -39,7 +39,7 @@ class DockBooking(models.Model):
     external_reference = fields.Char(index=True)
     picking_link_ids = fields.One2many('gt.dock.booking.picking', 'booking_id', copy=False)
     picking_count = fields.Integer(compute='_compute_counts')
-    picking_issue = fields.Boolean(compute='_compute_counts', string='Linked transfer completed or cancelled')
+    picking_issue = fields.Boolean(compute='_compute_counts', string='Cancelled linked transfer')
     event_ids = fields.One2many('gt.dock.event', 'booking_id', readonly=True, copy=False)
     event_count = fields.Integer(compute='_compute_counts')
     cancellation_reason = fields.Text(readonly=True, copy=False)
@@ -79,7 +79,7 @@ class DockBooking(models.Model):
         Picking = self.env['stock.picking']
         visible = Picking.search([('id', 'in', links.picking_id.ids)]) if Picking.has_access('read') else Picking
         visible_ids = set(visible.ids)
-        terminal_ids = set(visible.filtered(lambda p: p.state in ('done', 'cancel')).ids)
+        terminal_ids = set(visible.filtered(lambda p: p.state == 'cancel').ids)
         by_booking = {}
         for link in links:
             by_booking.setdefault(link.booking_id.id, set()).add(link.picking_id.id)

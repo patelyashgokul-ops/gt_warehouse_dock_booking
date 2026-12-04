@@ -16,13 +16,13 @@
         <button name="action_confirm" type="object" string="Confirm" class="btn-primary" invisible="state != 'draft'" groups="gt_warehouse_dock_booking.group_dock_scheduler"/>
         <button name="action_available_docks" type="object" string="Check Available Docks" invisible="state == 'cancelled'"/>
         <button name="action_reschedule_wizard" type="object" string="Reschedule" invisible="state != 'confirmed'" groups="gt_warehouse_dock_booking.group_dock_scheduler"/>
-        <button name="action_cancel_wizard" type="object" string="Cancel Appointment" invisible="state == 'cancelled'" groups="gt_warehouse_dock_booking.group_dock_scheduler"/>
-        <field name="state" widget="statusbar" statusbar_visible="draft,confirmed,cancelled"/>
+        <button name="action_cancel_wizard" type="object" string="Cancel Appointment" invisible="state not in ('draft', 'confirmed')" groups="gt_warehouse_dock_booking.group_dock_scheduler"/>
+        <field name="state" widget="statusbar" statusbar_visible="draft,confirmed,arrived,in_progress,operation_completed,departed"/>
       </header>
       <sheet>
         <div class="oe_button_box" name="button_box"><button type="object" name="action_view_pickings" class="oe_stat_button" icon="fa-truck" groups="stock.group_stock_user"><field name="picking_count" widget="statinfo" string="Transfers"/></button></div>
         <div class="oe_title"><h1><field name="name" placeholder="New Appointment"/></h1></div>
-        <div role="alert" class="alert alert-warning" invisible="not picking_issue" groups="stock.group_stock_user">A linked transfer has completed or been cancelled. Review its status before further operations.</div>
+        <div role="alert" class="alert alert-warning" invisible="not picking_issue" groups="stock.group_stock_user">A linked transfer has been cancelled. A manager must review it before operation start.</div>
         <group>
           <group string="Appointment">
             <field name="company_id" groups="base.group_multi_company" readonly="id"/>

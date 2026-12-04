@@ -1,0 +1,88 @@
+<odoo>
+  <record id="view_booking_operations" model="ir.ui.view">
+    <field name="name">gt.dock.booking.operations</field><field name="model">gt.dock.booking</field><field name="inherit_id" ref="view_booking_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//header/field[@name='state']" position="before">
+        <button name="action_register_arrival" type="object" string="Register Arrival" invisible="state != 'confirmed'" groups="gt_warehouse_dock_booking.group_dock_gate_operator"/>
+        <button name="action_start_operation" type="object" string="Start Loading/Unloading" invisible="state != 'arrived'" groups="gt_warehouse_dock_booking.group_dock_operator"/>
+        <button name="action_start_authorization_wizard" type="object" string="Authorize Exceptional Start" invisible="state != 'arrived'" groups="gt_warehouse_dock_booking.group_dock_manager"/>
+        <button name="action_complete_operation" type="object" string="Complete Loading/Unloading" invisible="state != 'in_progress'" groups="gt_warehouse_dock_booking.group_dock_operator" confirm="Confirm that loading/unloading has finished and the physical dock is cleared for the next vehicle."/>
+        <button name="action_register_departure" type="object" string="Register Departure" invisible="state != 'operation_completed'" groups="gt_warehouse_dock_booking.group_dock_gate_operator"/>
+        <button name="action_no_show_wizard" type="object" string="Mark No-show" invisible="state != 'confirmed'" groups="gt_warehouse_dock_booking.group_dock_manager"/>
+        <button name="action_correction_wizard" type="object" string="Correct Operational Data" invisible="state not in ('arrived', 'in_progress', 'operation_completed', 'departed')" groups="gt_warehouse_dock_booking.group_dock_manager"/>
+      </xpath>
+      <xpath expr="//notebook" position="inside">
+        <page string="Actual Operational Timings"><group><group>
+          <field name="actual_arrival"/><field name="arrival_registered_by_id"/>
+          <field name="actual_operation_start"/><field name="operation_started_by_id"/>
+          <field name="actual_operation_end"/><field name="operation_completed_by_id"/>
+          <field name="actual_departure"/><field name="departure_registered_by_id"/>
+        </group><group string="Performance Metrics (minutes)">
+          <div class="text-muted" colspan="2">Missing metrics are unavailable. Live values refresh when the record is reloaded. Dates use your user timezone; working hours use the warehouse timezone.</div>
+          <field name="arrival_delay_minutes" invisible="not actual_arrival"/><field name="is_late_arrival" invisible="not actual_arrival"/>
+          <field name="waiting_minutes" invisible="not actual_operation_start"/><field name="waiting_threshold_breached" invisible="not actual_operation_start"/>
+          <field name="start_delay_minutes" invisible="not actual_operation_start"/>
+          <field name="operation_duration_minutes" invisible="not actual_operation_end"/><field name="overrun_minutes" invisible="not actual_operation_end"/>
+          <field name="turnaround_minutes" invisible="not actual_departure"/>
+          <field name="live_waiting_minutes" invisible="state != 'arrived'"/>
+          <field name="live_operation_minutes" invisible="state != 'in_progress'"/>
+          <field name="live_overrun_minutes" invisible="state != 'in_progress'"/>
+          <field name="live_premises_minutes" invisible="state not in ('arrived', 'in_progress', 'operation_completed')"/>
+        </group></group></page>
+        <page string="Operational Exceptions"><group>
+          <field name="dock_occupied"/><field name="occupying_booking_id"/>
+          <field name="is_excessive_waiting"/><field name="is_dock_overrun"/><field name="is_no_show_candidate"/><field name="is_overdue_not_started"/>
+          <field name="operational_exceptions"/><field name="start_exception_reason"/>
+          <button name="action_picking_acknowledgment_wizard" type="object" string="Review Cancelled Transfer" groups="gt_warehouse_dock_booking.group_dock_manager,stock.group_stock_user" invisible="state not in ('confirmed', 'arrived', 'in_progress', 'operation_completed')"/>
+          <field name="policy_captured"/><field name="policy_timezone"/><field name="effective_late_grace"/><field name="effective_no_show_grace"/><field name="effective_waiting_threshold"/>
+          <field name="no_show_reason" invisible="state != 'no_show'"/><field name="no_show_datetime" invisible="state != 'no_show'"/><field name="no_show_by_id" invisible="state != 'no_show'"/>
+        </group></page>
+      </xpath>
+      <xpath expr="//field[@name='event_count']" position="after"><field name="correction_count"/></xpath>
+      <xpath expr="//field[@name='event_ids']/list" position="inside"><field name="operational_snapshot" optional="hide"/><field name="details" optional="hide"/></xpath>
+    </field>
+  </record>
+  <record id="view_booking_operations_list" model="ir.ui.view">
+    <field name="name">gt.dock.booking.operations.list</field><field name="model">gt.dock.booking</field><field name="inherit_id" ref="view_booking_list"/>
+    <field name="arch" type="xml"><xpath expr="//field[@name='state']" position="before">
+      <field name="actual_arrival" optional="show"/><field name="actual_operation_start" optional="hide"/><field name="actual_operation_end" optional="hide"/>
+      <field name="live_waiting_minutes" optional="hide" invisible="state != 'arrived'"/>
+      <field name="live_operation_minutes" optional="hide" invisible="state != 'in_progress'"/>
+      <field name="live_premises_minutes" optional="hide" invisible="state not in ('arrived', 'in_progress', 'operation_completed')"/>
+      <field name="live_overrun_minutes" optional="hide" invisible="state != 'in_progress'"/>
+      <field name="dock_occupied" optional="hide"/><field name="operational_exceptions" optional="show"/>
+    </xpath></field>
+  </record>
+  <record id="view_booking_operations_search" model="ir.ui.view"><field name="name">gt.dock.booking.operations.search</field><field name="model">gt.dock.booking</field><field name="inherit_id" ref="view_booking_search"/>
+    <field name="arch" type="xml"><xpath expr="//search" position="inside">
+      <filter name="arrived" string="Arrived" domain="[('state','=','arrived')]"/>
+      <filter name="in_progress" string="In Progress" domain="[('state','=','in_progress')]"/>
+      <filter name="awaiting_departure" string="Awaiting Departure" domain="[('state','=','operation_completed')]"/>
+      <filter name="departed" string="Departed" domain="[('state','=','departed')]"/>
+      <filter name="no_show" string="No-show" domain="[('state','=','no_show')]"/>
+      <filter name="late" string="Late Arrival" domain="[('is_late_arrival','=',True)]"/>
+      <filter name="waiting_alert" string="Excessive Waiting" domain="[('is_excessive_waiting','=',True)]"/>
+      <filter name="overrun" string="Active Overrun" domain="[('is_dock_overrun','=',True)]"/>
+      <filter name="overdue" string="Overdue Not Started" domain="[('is_overdue_not_started','=',True)]"/>
+      <filter name="no_show_candidate" string="No-show Candidates" domain="[('is_no_show_candidate','=',True)]"/>
+      <filter name="exceptions" string="Operational Exceptions" domain="[('has_operational_exception','=',True)]"/>
+    </xpath></field>
+  </record>
+  <record id="view_operation_wizard" model="ir.ui.view"><field name="name">gt.dock.operation.wizard.form</field><field name="model">gt.dock.operation.wizard</field><field name="arch" type="xml"><form string="Authorize Vehicle Operation"><group><field name="booking_id"/><field name="state"/><field name="planned_start"/><field name="planned_end"/><field name="operation"/><field name="picking_id" invisible="operation != 'acknowledge'" required="operation == 'acknowledge'"/><field name="reason"/></group><footer><button name="action_apply" type="object" string="Apply Authorization" class="btn-primary"/><button special="cancel" string="Discard"/></footer></form></field></record>
+  <record id="view_correction_wizard" model="ir.ui.view"><field name="name">gt.dock.correction.wizard.form</field><field name="model">gt.dock.correction.wizard</field><field name="arch" type="xml"><form string="Correct Operational Data"><group><field name="booking_id"/><field name="state"/><field name="original_values"/><field name="actual_arrival"/><field name="actual_operation_start"/><field name="actual_operation_end"/><field name="actual_departure"/><field name="vehicle_registration"/><field name="driver_name"/><field name="driver_phone"/><field name="carrier_id"/><field name="current_metrics"/><field name="proposed_metrics"/><field name="reason"/></group><footer><button name="action_apply" type="object" string="Apply Audited Correction" class="btn-primary"/><button special="cancel" string="Discard"/></footer></form></field></record>
+  <record id="view_dock_operations_form" model="ir.ui.view"><field name="name">gt.dock.door.operations</field><field name="model">gt.dock.door</field><field name="inherit_id" ref="view_door_form"/><field name="arch" type="xml"><xpath expr="//sheet" position="inside"><group string="Current Physical Availability"><field name="is_occupied"/><field name="current_booking_id"/><field name="is_currently_blocked"/><field name="is_within_working_hours"/></group></xpath></field></record>
+<record id="action_operations_waiting" model="ir.actions.act_window"><field name="name">Waiting Vehicles</field><field name="res_model">gt.dock.booking</field><field name="view_mode">list,form</field><field name="domain">[('state','=','arrived')]</field></record>
+<menuitem id="menu_operations_waiting" parent="menu_dock_operations" action="action_operations_waiting" sequence="50"/>
+<record id="action_operations_progress" model="ir.actions.act_window"><field name="name">In Progress</field><field name="res_model">gt.dock.booking</field><field name="view_mode">list,form</field><field name="domain">[('state','=','in_progress')]</field></record>
+<menuitem id="menu_operations_progress" parent="menu_dock_operations" action="action_operations_progress" sequence="50"/>
+<record id="action_operations_departure" model="ir.actions.act_window"><field name="name">Awaiting Departure</field><field name="res_model">gt.dock.booking</field><field name="view_mode">list,form</field><field name="domain">[('state','=','operation_completed')]</field></record>
+<menuitem id="menu_operations_departure" parent="menu_dock_operations" action="action_operations_departure" sequence="50"/>
+<record id="action_operations_completed" model="ir.actions.act_window"><field name="name">Completed Appointments</field><field name="res_model">gt.dock.booking</field><field name="view_mode">list,form</field><field name="domain">[('state','=','departed')]</field></record>
+<menuitem id="menu_operations_completed" parent="menu_dock_operations" action="action_operations_completed" sequence="50"/>
+<record id="action_operations_exceptions" model="ir.actions.act_window"><field name="name">Operational Exceptions</field><field name="res_model">gt.dock.booking</field><field name="view_mode">list,form</field><field name="domain">[('has_operational_exception','=',True)]</field></record>
+<menuitem id="menu_operations_exceptions" parent="menu_dock_operations" action="action_operations_exceptions" sequence="50"/>
+<record id="action_operations_no_show" model="ir.actions.act_window"><field name="name">No-show Candidates</field><field name="res_model">gt.dock.booking</field><field name="view_mode">list,form</field><field name="domain">[('is_no_show_candidate','=',True)]</field></record>
+<menuitem id="menu_operations_no_show" parent="menu_dock_operations" action="action_operations_no_show" sequence="50"/>
+<record id="action_operations_closed" model="ir.actions.act_window"><field name="name">Cancelled / No-show</field><field name="res_model">gt.dock.booking</field><field name="view_mode">list,form</field><field name="domain">[('state','in',['cancelled','no_show'])]</field></record>
+<menuitem id="menu_operations_closed" parent="menu_dock_operations" action="action_operations_closed" sequence="50"/>
+</odoo>
