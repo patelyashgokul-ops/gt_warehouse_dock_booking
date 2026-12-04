@@ -21,6 +21,7 @@ class DockBlock(models.Model):
     active = fields.Boolean(default=True, tracking=True)
 
     _range_valid = models.Constraint('CHECK(end_datetime > start_datetime)', 'Maintenance end must be after start.')
+    _dock_interval_index = models.Index('(dock_id, active, start_datetime, end_datetime)')
 
     @api.constrains('company_id', 'warehouse_id', 'dock_id', 'start_datetime', 'end_datetime', 'reason', 'name', 'active')
     def _validate_block(self):

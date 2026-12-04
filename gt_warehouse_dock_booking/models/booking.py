@@ -203,23 +203,26 @@ class DockBooking(models.Model):
             raise AccessError(_('Select an active authorized company.'))
         if operation_type not in ('loading', 'unloading'):
             raise ValidationError(_('Select loading or unloading.'))
-        proposal = self.new(dict(company_id=warehouse.company_id.id, warehouse_id=warehouse.id, operation_type=operation_type))
         exclude = self.browse(booking_id) if booking_id else self.browse()
         exclude.check_access('read')
         if exclude and (exclude.warehouse_id != warehouse or exclude.state != 'confirmed'):
             raise ValidationError(_('Only the current confirmed appointment can be excluded.'))
         if exclude and exclude.operation_type != operation_type:
             raise ValidationError(_('The operation must match the current appointment.'))
-        available = self.env['gt.dock.door']
         start, end = self.env['gt.dock.schedule']._validated_interval(planned_start, planned_end)
-        for dock in available.search([('warehouse_id', '=', warehouse.id), ('company_id', '=', warehouse.company_id.id), ('operation_type', 'in', ['both', operation_type])]):
-            try:
-                # Use an existing booking only for the explicit current-record exclusion.
-                (exclude or proposal)._validate_slot(dock, start, end)
-            except ValidationError:
-                continue
-            available |= dock
-        return available.ids
+        if any(v.second or v.microsecond for v in (start, end)):
+            raise ValidationError(_('Appointment times must have exact minute precision.'))
+        schedule = self.env['gt.dock.schedule'].sudo().search([('warehouse_id', '=', warehouse.id), ('company_id', '=', warehouse.company_id.id)], limit=1)
+        if not warehouse.active or not schedule or not schedule.covers_interval(start, end):
+            return []
+        docks = self.env['gt.dock.door'].search([('warehouse_id', '=', warehouse.id), ('company_id', '=', warehouse.company_id.id), ('operation_type', 'in', ['both', operation_type])])
+        blocked = self.env['gt.dock.block'].sudo()._read_group([
+            ('dock_id', 'in', docks.ids), ('active', '=', True), ('start_datetime', '<', end), ('end_datetime', '>', start)], ['dock_id'], [])
+        reserved = self.sudo()._read_group([
+            ('dock_id', 'in', docks.ids), ('id', 'not in', exclude.ids), ('state', 'in', self._reservation_states()),
+            ('planned_start', '<', end), ('planned_end', '>', start)], ['dock_id'], [])
+        unavailable = {dock.id for (dock,) in blocked + reserved}
+        return [dock.id for dock in docks if dock.id not in unavailable]
 
     def _lock(self):
         self._require_scheduler()
@@ -297,13 +300,13 @@ class DockBooking(models.Model):
         self._require_scheduler()
         self.check_access('write')
         wizard = self.env['gt.dock.reschedule.wizard'].create({'booking_id': self.id})
-        return dict(type='ir.actions.act_window', res_model=wizard._name, res_id=wizard.id, view_mode='form', target='new')
+        return dict(type='ir.actions.act_window', name=_('Reschedule Appointment'), res_model=wizard._name, res_id=wizard.id, view_mode='form', target='new')
 
     def action_cancel_wizard(self):
         self.ensure_one()
         self._require_scheduler()
         self.check_access('write')
-        return dict(type='ir.actions.act_window', res_model='gt.dock.cancel.wizard', view_mode='form', target='new', context={'default_booking_id': self.id})
+        return dict(type='ir.actions.act_window', name=_('Cancel Appointment'), res_model='gt.dock.cancel.wizard', view_mode='form', target='new', context={'default_booking_id': self.id})
 
     def action_view_pickings(self):
         self.ensure_one()
@@ -352,6 +355,8 @@ class DockEvent(models.Model):
     new_dock_label = fields.Char()
     warehouse_label = fields.Char()
     warehouse_timezone = fields.Char()
+
+    _booking_time_index = models.Index('(booking_id, event_datetime, id)')
 
     @api.model
     def _record_event(self, values):
