@@ -462,6 +462,94 @@ class TestOperations(DockCase):
         b.action_confirm()
         self.assertEqual(a.picking_link_ids.picking_id, p)
 
+    def test_real_inventory_validation_during_occupancy(self):
+        product = self.env['product.product'].create({'name':'Operational stock integrity', 'is_storable':True})
+        p = self.picking()
+        move = self.env['stock.move'].create(dict(product_id=product.id, product_uom_qty=5,
+            uom_id=product.uom_id.id, picking_id=p.id, location_id=p.location_id.id, location_dest_id=p.location_dest_id.id))
+        p.action_confirm()
+        b = self.booking(confirm=False)
+        self.env['gt.dock.booking.picking'].create(dict(booking_id=b.id, picking_id=p.id))
+        b.action_confirm()
+
+        def snapshot():
+            return (p.state, p.scheduled_date, move.state, move.product_uom_qty, move.quantity,
+                self.env['stock.quant'].search([('product_id','=',product.id)]).read(['location_id','quantity','reserved_quantity']))
+
+        before = snapshot()
+        self.call(b, 'action_register_arrival')
+        self.call(b, 'action_start_operation', '2027-01-04 09:10:00')
+        self.assertEqual(snapshot(), before)
+        move.quantity = 5
+        p.button_validate()
+        self.assertEqual(p.state, 'done')
+        self.assertEqual(b.state, 'in_progress')
+        self.assertEqual(self.env['stock.quant']._get_available_quantity(product, p.location_dest_id), 5)
+        after_stock = snapshot()
+        self.call(b, 'action_complete_operation', '2027-01-04 10:20:00')
+        self.call(b, 'action_register_departure', '2027-01-04 10:30:00')
+        self.correction(b, {'actual_arrival':'2027-01-04 08:45:00'})
+        self.assertEqual(snapshot(), after_stock)
+
+    def test_failure_after_event_insert_and_after_occupancy_state_write(self):
+        b = self.booking()
+        event_type = type(self.env['gt.dock.event'])
+        original_event = event_type._record_event
+
+        def fail_after_insert(events, values):
+            original_event(events, values)
+            raise RuntimeError('test failure after event insertion')
+
+        with patch.object(event_type, '_record_event', fail_after_insert):
+            self.rejected(lambda: self.call(b, 'action_register_arrival'), RuntimeError)
+        self.assertEqual(b.state, 'confirmed')
+        self.assertEqual(len(b.event_ids), 2)
+        self.call(b, 'action_register_arrival')
+        original_write = type(b)._operational_write
+
+        def fail_after_write(records, values):
+            original_write(records, values)
+            raise RuntimeError('test failure after state-derived occupancy/exclusivity mutation')
+
+        for method, time, expected in [('action_start_operation','09:10:00','arrived'),
+                ('action_complete_operation','10:20:00','in_progress'), ('action_register_departure','10:30:00','operation_completed')]:
+            with patch.object(type(b), '_operational_write', fail_after_write):
+                self.rejected(lambda: self.call(b, method, '2027-01-04 '+time), RuntimeError)
+            self.assertEqual(b.state, expected)
+            self.call(b, method, '2027-01-04 '+time)
+
+    def test_manager_with_inventory_access_can_acknowledge(self):
+        b, p = self.linked()
+        p.action_cancel()
+        manager = self.users['manager']
+        manager.group_ids = [Command.link(self.env.ref('stock.group_stock_user').id)]
+        self.as_user(b, 'manager').action_acknowledge_picking(p.id, 'Gate confirms physical unloading remains necessary')
+        event = b.event_ids.filtered(lambda e:e.event_type=='exception_acknowledged')
+        self.assertEqual(event.performed_by_id, manager)
+        self.call(b, 'action_register_arrival', role='gate_operator')
+        self.call(b, 'action_start_operation', '2027-01-04 09:10:00', 'manager')
+
+    def test_cached_metrics_update_on_lifecycle_mutation(self):
+        b = self.booking()
+        with self.at('2027-01-04 09:00:00'):
+            self.assertFalse(b.is_late_arrival)
+            b.action_register_arrival()
+        with self.at('2027-01-04 09:10:00'):
+            self.assertEqual(b.waiting_minutes, 0)  # ORM Float uses False; UI hides unavailable values.
+            b.action_start_operation()
+            self.assertEqual(b.waiting_minutes, 10)
+
+    def test_wizard_snapshot_tampering_rejected(self):
+        b = self.arrived()
+        Wizard = self.as_user(self.env['gt.dock.correction.wizard'], 'manager')
+        self.rejected(lambda: Wizard.create({'booking_id':b.id, 'original_snapshot':'forged'}), AccessError)
+        self.rejected(lambda: Wizard.with_context(default_original_snapshot='forged').create({'booking_id':b.id}), AccessError)
+        wizard = Wizard.create({'booking_id':b.id})
+        self.rejected(lambda: wizard.write({'booking_id':b.id}), AccessError)
+        self.rejected(lambda: wizard.write({'original_snapshot':'forged'}), AccessError)
+        for role in ('scheduler','gate_operator','operator','unauthorized'):
+            self.rejected(lambda: self.as_user(self.env['gt.dock.operation.wizard'], role).create({'booking_id':b.id,'operation':'no_show'}), AccessError)
+
     @mute_logger('odoo.sql_db')
     def test_database_occupancy_and_chronology_backstops(self):
         a = self.started()
