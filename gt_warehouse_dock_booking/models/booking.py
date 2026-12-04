@@ -20,7 +20,7 @@ class DockBooking(models.Model):
     dock_id = fields.Many2one('gt.dock.door', check_company=True, ondelete='restrict', tracking=True, index=True)
     booking_type = fields.Selection([('scheduled', 'Scheduled'), ('walk_in', 'Walk-in')], required=True, default='scheduled')
     operation_type = fields.Selection([('loading', 'Loading'), ('unloading', 'Unloading')], required=True, default='unloading')
-    state = fields.Selection([('draft', 'Draft'), ('confirmed', 'Confirmed'), ('cancelled', 'Cancelled')], required=True, default='draft', readonly=True, copy=False, tracking=True, index=True)
+    state = fields.Selection([(s, s.replace('_', ' ').title()) for s in ('draft', 'confirmed', 'arrived', 'in_progress', 'operation_completed', 'departed', 'cancelled', 'no_show')], required=True, default='draft', readonly=True, copy=False, tracking=True, index=True)
     planned_start = fields.Datetime(tracking=True, index=True)
     planned_end = fields.Datetime(tracking=True, index=True)
     planned_duration_minutes = fields.Float(compute='_compute_duration')
@@ -172,7 +172,7 @@ class DockBooking(models.Model):
 
     @api.model
     def _reservation_states(self):
-        # Phase 3 must extend this policy explicitly; planned capacity != occupancy.
+        # Overridden by the operational engine; planned capacity != occupancy.
         return ['confirmed']
 
     @api.model
@@ -340,7 +340,7 @@ class DockEvent(models.Model):
 
     booking_id = fields.Many2one('gt.dock.booking', required=True, check_company=True, ondelete='restrict', index=True)
     company_id = fields.Many2one('res.company', required=True, index=True)
-    event_type = fields.Selection([(s, s.title()) for s in ('created', 'confirmed', 'rescheduled', 'cancelled')], required=True)
+    event_type = fields.Selection([(s, s.title()) for s in ('created', 'confirmed', 'rescheduled', 'cancelled', 'arrived', 'operation_started', 'operation_completed', 'departed', 'no_show', 'corrected', 'exception_acknowledged', 'operational_start_authorized')], required=True)
     event_datetime = fields.Datetime(required=True)
     performed_by_id = fields.Many2one('res.users', required=True, ondelete='restrict')
     previous_state = fields.Char()

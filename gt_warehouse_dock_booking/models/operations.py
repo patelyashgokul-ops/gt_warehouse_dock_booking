@@ -20,8 +20,6 @@ CONTROLLED = frozenset(TIMES + POLICY + ('arrival_registered_by_id', 'operation_
 class DockOperations(models.Model):
     _inherit = 'gt.dock.booking'
 
-    state = fields.Selection([(k, k.replace('_', ' ').title()) for k in
-        ('draft', 'confirmed', 'arrived', 'in_progress', 'operation_completed', 'departed', 'cancelled', 'no_show')])
     actual_arrival = fields.Datetime(readonly=True, copy=False, index=True)
     actual_operation_start = fields.Datetime(readonly=True, copy=False, index=True)
     actual_operation_end = fields.Datetime(readonly=True, copy=False, index=True)
@@ -523,9 +521,6 @@ class DockOperations(models.Model):
 class OperationalEvent(models.Model):
     _inherit = 'gt.dock.event'
 
-    event_type = fields.Selection([(k, k.replace('_', ' ').title()) for k in
-        ('created', 'confirmed', 'rescheduled', 'cancelled', 'arrived', 'operation_started',
-         'operation_completed', 'departed', 'no_show', 'corrected', 'exception_acknowledged', 'operational_start_authorized')])
     operational_snapshot = fields.Json(readonly=True)
     details = fields.Json(readonly=True)
 
