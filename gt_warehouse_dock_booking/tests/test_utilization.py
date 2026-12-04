@@ -76,3 +76,5 @@ class TestUtilization(DockCase):
     def test_adjacent_maintenance_half_open(self): self.check_capacity(blocks=[(9,10),(10,11)],occupancy=[(8,9),(11,12)],expected=(120,120,100))
     def test_capacity_before_cutoff_not_future(self): self.check_capacity(working=[(0,8,18)],cutoff=9,occupancy=[(8,None)],expected=(60,60,100))
     def test_normal_worked_example_75_percent(self): self.check_capacity(working=[(0,8,13),(0,14,18)],blocks=[(10,11)],occupancy=[(8,13),(14,16)],expected=(480,360,75))
+    def test_historical_timezone_change_preserves_reporting_boundaries(self):
+        self.check_capacity(working=[(0,8,18)],occupancy=[(8,18)],revisions=[(-24,{}),(12,{'timezone':'Asia/Kolkata'})],expected=(270,270,100))
