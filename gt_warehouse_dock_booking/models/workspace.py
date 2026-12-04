@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from markupsafe import Markup
-from odoo import api, fields, models, _
+from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 
 from .booking import ROLES
@@ -61,20 +61,20 @@ class DockWorkspace(models.TransientModel):
         self.env['gt.dock.booking'].check_access('read')
         if not self.env.su and not any(self.env.user.has_group(ROLES + 'group_dock_' + r)
                                      for r in ('scheduler', 'gate_operator', 'operator', 'manager')):
-            raise AccessError(_('You are not authorized to access the dock workspace.'))
+            raise AccessError(self.env._('You are not authorized to access the dock workspace.'))
         if self.company_id not in self.env.companies:
-            raise AccessError(_('Select an active authorized company.'))
+            raise AccessError(self.env._('Select an active authorized company.'))
         self.warehouse_id.check_access('read')
         if not self.warehouse_id or self.warehouse_id.company_id != self.company_id:
-            raise ValidationError(_('Select a warehouse in the selected company.'))
+            raise ValidationError(self.env._('Select a warehouse in the selected company.'))
         if self.dock_id:
             self.dock_id.check_access('read')
             if self.dock_id.warehouse_id != self.warehouse_id:
-                raise ValidationError(_('The dock must belong to the selected warehouse.'))
+                raise ValidationError(self.env._('The dock must belong to the selected warehouse.'))
         if not self.start_datetime or not self.end_datetime or not timedelta(0) < self.end_datetime - self.start_datetime <= timedelta(days=31):
-            raise ValidationError(_('Select a positive interval of at most 31 days. Dates use your display timezone.'))
+            raise ValidationError(self.env._('Select a positive interval of at most 31 days. Dates use your display timezone.'))
         if not 0 <= self.page <= 10000:
-            raise ValidationError(_('The page must be between 0 and 10000.'))
+            raise ValidationError(self.env._('The page must be between 0 and 10000.'))
         for record in (self.responsible_user_id, self.carrier_id):
             if record: record.check_access('read')
         domain = [('company_id', '=', self.company_id.id), ('warehouse_id', '=', self.warehouse_id.id)]
@@ -114,36 +114,36 @@ class DockWorkspace(models.TransientModel):
             return Markup('<section class="mb-4"><h3>%s</h3><div class="table-responsive"><table class="table table-sm"><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div><p>%s</p></section>') % (
                 title, Markup('').join(Markup('<th>%s</th>') % h for h in headings),
                 Markup('').join(Markup('<tr>%s</tr>') % Markup('').join(Markup('<td>%s</td>') % (v if v is not None else '—') for v in row) for row in rows),
-                _('More records exist: increase the page.') if more else (_('No records found.') if not rows else ''))
+                self.env._('More records exist: increase the page.') if more else (self.env._('No records found.') if not rows else ''))
         rows = []
         for dock in docks[:100]:
             b = by_dock.get(dock.id)
             conditions = []
-            if not dock.active: conditions.append(_('Inactive'))
-            if not working: conditions.append(_('Outside working hours'))
+            if not dock.active: conditions.append(self.env._('Inactive'))
+            if not working: conditions.append(self.env._('Outside working hours'))
             effective = current_blocks.filtered(lambda block: block.dock_id == dock)
-            if effective: conditions.append(_('Maintenance blocked'))
+            if effective: conditions.append(self.env._('Maintenance blocked'))
             if b or dock.is_occupied:
-                conditions.append(_('Occupied'))
-                if b and metrics[b.id]['is_dock_overrun']: conditions.append(_('Overrun: %s min', round(metrics[b.id]['live_overrun_minutes'], 1)))
-            if not conditions: conditions.append(_('Available physically now'))
+                conditions.append(self.env._('Occupied'))
+                if b and metrics[b.id]['is_dock_overrun']: conditions.append(self.env._('Overrun: %s min', round(metrics[b.id]['live_overrun_minutes'], 1)))
+            if not conditions: conditions.append(self.env._('Available physically now'))
             rows.append([dock.code, dock.operation_type, ', '.join(conditions), b.name if b else '—',
-                         ', '.join(op for op, ids in available.items() if dock.id in ids) or _('Not reservable in selected interval'),
+                         ', '.join(op for op, ids in available.items() if dock.id in ids) or self.env._('Not reservable in selected interval'),
                          '; '.join('%s → %s UTC' % (x.start_datetime, x.end_datetime) for x in blocks.filtered(lambda x: x.dock_id == dock))])
-        content = table(_('Dock conditions now / reservation for selected interval'),
-            [_('Dock'), _('Operations'), _('Current conditions'), _('Occupant'), _('Planned compatibility'), _('Maintenance in range')], rows, len(docks) > 100)
+        content = table(self.env._('Dock conditions now / reservation for selected interval'),
+            [self.env._('Dock'), self.env._('Operations'), self.env._('Current conditions'), self.env._('Occupant'), self.env._('Planned compatibility'), self.env._('Maintenance in range')], rows, len(docks) > 100)
         if len(blocks) == 1000:
-            content += Markup('<p>%s</p>') % _('Maintenance display is limited to 1000 intervals. Narrow the range to review more; current conditions and reservation validation remain authoritative.')
+            content += Markup('<p>%s</p>') % self.env._('Maintenance display is limited to 1000 intervals. Narrow the range to review more; current conditions and reservation validation remain authoritative.')
         def booking_rows(records):
             states = dict(Booking._fields['state']._description_selection(self.env))
             def duration(value):
                 return round(value, 1) if value is not None else None
             return [[b.name, b.vehicle_registration, b.dock_id.code, states[b.state], b.warehouse_local_interval,
                      duration(metrics[b.id]['live_waiting_minutes']), duration(metrics[b.id]['live_overrun_minutes']), metrics[b.id]['operational_exceptions']] for b in records[:100]]
-        headings = [_('Booking'), _('Vehicle'), _('Dock'), _('Status'), _('Warehouse-local interval'), _('Waiting min'), _('Overrun min'), _('Exceptions')]
-        for title, records in [(_('Planned appointments'), planned), (_('Waiting vehicles — longest first; current, independent of date range'), waiting),
-                               (_('Current operational exceptions'), exceptions)]:
+        headings = [self.env._('Booking'), self.env._('Vehicle'), self.env._('Dock'), self.env._('Status'), self.env._('Warehouse-local interval'), self.env._('Waiting min'), self.env._('Overrun min'), self.env._('Exceptions')]
+        for title, records in [(self.env._('Planned appointments'), planned), (self.env._('Waiting vehicles — longest first; current, independent of date range'), waiting),
+                               (self.env._('Current operational exceptions'), exceptions)]:
             content += table(title, headings, booking_rows(records), len(records) > 100)
         self.write({'last_refresh': cutoff, 'snapshot': content})
-        return dict(type='ir.actions.act_window', name=_('Dock Workspace'), res_model=self._name,
+        return dict(type='ir.actions.act_window', name=self.env._('Dock Workspace'), res_model=self._name,
                     res_id=self.id, view_mode='form', target='current')
