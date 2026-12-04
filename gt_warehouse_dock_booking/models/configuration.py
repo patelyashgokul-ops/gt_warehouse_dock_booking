@@ -47,6 +47,7 @@ class DockConfiguration(models.AbstractModel):
         with self.env.cr.savepoint():
             records = super().create(vals_list)
             self.env['gt.dock.booking']._validate_future_configuration(records.warehouse_id)
+            self.env['gt.dock.capacity.revision']._capture(records.warehouse_id)
             return records
 
     def write(self, vals):
@@ -58,8 +59,10 @@ class DockConfiguration(models.AbstractModel):
             raise ValidationError(_('Configuration warehouse cannot be reassigned; archive and create a new record.'))
         self._lock_warehouses(self.warehouse_id)
         with self.env.cr.savepoint():
+            self.env['gt.dock.capacity.revision']._capture(self.warehouse_id, baseline_only=True)
             result = super().write(vals)
             self.env['gt.dock.booking']._validate_future_configuration(self.warehouse_id)
+            self.env['gt.dock.capacity.revision']._capture(self.warehouse_id)
             return result
 
     def unlink(self):

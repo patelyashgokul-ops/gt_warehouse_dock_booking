@@ -10,3 +10,7 @@ from . import operations
 from . import operational_wizard
 from . import notification
 from . import workspace
+from . import capacity_history
+from . import dashboard
+from . import booking_report
+from . import report_wizard
