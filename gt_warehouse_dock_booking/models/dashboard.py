@@ -29,13 +29,16 @@ class DockDashboard(models.AbstractModel):
         self._authorize()
         warehouses = self.env['stock.warehouse'].search([('company_id', 'in', self.env.companies.ids)])
         docks = self.env['gt.dock.door'].with_context(active_test=False).search([('warehouse_id', 'in', warehouses.ids)])
-        bookings = self.env['gt.dock.booking'].search([('company_id', 'in', self.env.companies.ids)])
+        Booking = self.env['gt.dock.booking']
+        domain = [('company_id', 'in', self.env.companies.ids)]
+        carriers = Booking._read_group(domain + [('carrier_id', '!=', False)], ['carrier_id'], [], limit=1000)
+        users = Booking._read_group(domain + [('responsible_user_id', '!=', False)], ['responsible_user_id'], [], limit=1000)
         return dict(company_id=self.env.company.id,
             companies=[dict(id=c.id, name=c.display_name) for c in self.env.companies],
             warehouses=[dict(id=w.id, name=w.display_name, company_id=w.company_id.id) for w in warehouses],
             docks=[dict(id=d.id, name=d.code, warehouse_id=d.warehouse_id.id) for d in docks],
-            carriers=[dict(id=c.id, name=c.display_name) for c in bookings.carrier_id],
-            users=[dict(id=u.id, name=u.display_name) for u in bookings.responsible_user_id])
+            carriers=[dict(id=c.id, name=c.display_name) for (c,) in carriers],
+            users=[dict(id=u.id, name=u.display_name) for (u,) in users], options_limit=1000)
 
     def _scope(self, filters, cutoff):
         self._authorize()
