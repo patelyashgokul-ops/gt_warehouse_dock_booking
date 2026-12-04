@@ -17,8 +17,10 @@ class DockCase(TransactionCase):
         for role in ('scheduler', 'gate_operator', 'operator', 'manager'):
             cls.users[role] = new_test_user(cls.env, login='dock_' + role,
                 groups='base.group_user,gt_warehouse_dock_booking.group_dock_' + role,
+                context={'no_reset_password': True},
                 company_id=cls.company_a.id, company_ids=[Command.set([cls.company_a.id, cls.company_b.id])])
         cls.users['unauthorized'] = new_test_user(cls.env, login='dock_unauthorized', groups='base.group_user',
+            context={'no_reset_password': True},
             company_id=cls.company_a.id, company_ids=[Command.set([cls.company_a.id, cls.company_b.id])])
         cls.loading = cls.make_dock('LOAD', operation_type='loading')
         cls.unloading = cls.make_dock('UNLOAD', operation_type='unloading')

@@ -15,6 +15,9 @@ class TestConfiguration(DockCase):
         with self.assertRaises(exceptions), self.cr.savepoint():
             callback()
 
+    def assert_access_denied(self, callback):
+        self.assert_rejected(callback, exceptions=AccessError)
+
     def test_dock_modes_and_normalization(self):
         self.assertEqual(self.make_dock(' ab-01 ').code, 'AB-01')
         self.assertEqual({self.loading.operation_type, self.unloading.operation_type, self.both.operation_type}, {'loading', 'unloading', 'both'})
@@ -151,36 +154,36 @@ class TestConfiguration(DockCase):
             for record in (self.loading, self.schedule, line, block):
                 user_record = self.as_user(record, role)
                 self.assertTrue(user_record.read())
-                self.assert_rejected(lambda: user_record.write({'active': False}))
-                self.assert_rejected(lambda: user_record.action_archive())
-                self.assert_rejected(lambda: user_record.unlink())
-            self.assert_rejected(lambda: self.as_user(self.env['gt.dock.block'], role).create(self.block_values()))
-            self.assert_rejected(lambda: self.as_user(self.env['gt.dock.schedule.line'], role).create({'schedule_id': self.schedule.id, 'weekday': '1', 'opening_time': 8, 'closing_time': 9}))
+                self.assert_access_denied(lambda: user_record.write({'active': False}))
+                self.assert_access_denied(lambda: user_record.action_archive())
+                self.assert_access_denied(lambda: user_record.unlink())
+            self.assert_access_denied(lambda: self.as_user(self.env['gt.dock.block'], role).create(self.block_values()))
+            self.assert_access_denied(lambda: self.as_user(self.env['gt.dock.schedule.line'], role).create({'schedule_id': self.schedule.id, 'weekday': '1', 'opening_time': 8, 'closing_time': 9}))
 
     def test_no_group_no_access(self):
         for model in ('gt.dock.door', 'gt.dock.schedule', 'gt.dock.schedule.line', 'gt.dock.block'):
             records = self.as_user(self.env[model], 'unauthorized')
-            self.assert_rejected(lambda: records.search([]))
-        self.assert_rejected(lambda: self.as_user(self.loading, 'unauthorized').is_blocked('2027-01-04 10:00:00', '2027-01-04 11:00:00'))
+            self.assert_access_denied(lambda: records.search([]))
+        self.assert_access_denied(lambda: self.as_user(self.loading, 'unauthorized').is_blocked('2027-01-04 10:00:00', '2027-01-04 11:00:00'))
 
     def test_global_company_rules_and_switching(self):
         manager_doors = self.as_user(self.env['gt.dock.door'])
         self.assertNotIn(self.other, manager_doors.search([]))
-        self.assert_rejected(lambda: self.as_user(self.other).read(['name']))
-        self.assert_rejected(lambda: self.as_user(self.other).write({'notes': 'Cross-company'}))
-        self.assert_rejected(lambda: manager_doors.create({'name': 'Hidden', 'code': 'HIDDEN', 'company_id': self.company_b.id, 'warehouse_id': self.b1.id}))
+        self.assert_access_denied(lambda: self.as_user(self.other).read(['name']))
+        self.assert_access_denied(lambda: self.as_user(self.other).write({'notes': 'Cross-company'}))
+        self.assert_access_denied(lambda: manager_doors.create({'name': 'Hidden', 'code': 'HIDDEN', 'company_id': self.company_b.id, 'warehouse_id': self.b1.id}))
         self.assertIn(self.other, self.as_user(self.env['gt.dock.door'], companies=[self.company_b.id]).search([]))
         self.assertIn(self.other, self.as_user(self.env['gt.dock.door'], companies=[self.company_a.id, self.company_b.id]).search([]))
-        self.assert_rejected(lambda: self.as_user(self.env['gt.dock.door']).create({'name': 'Bad', 'code': 'BAD', 'company_id': self.company_a.id, 'warehouse_id': self.b1.id}))
+        self.assert_access_denied(lambda: self.as_user(self.env['gt.dock.door']).create({'name': 'Bad', 'code': 'BAD', 'company_id': self.company_a.id, 'warehouse_id': self.b1.id}))
 
     def test_delete_denied_even_manager_and_revision_protected(self):
         line = self.period()
         block = self.env['gt.dock.block'].create(self.block_values())
         for record in (self.loading, self.schedule, line, block):
-            self.assert_rejected(lambda: self.as_user(record).unlink())
-        self.assert_rejected(lambda: self.a1.write({'gt_dock_revision': 0}))
-        self.assert_rejected(lambda: self.as_user(self.a1).write({'gt_dock_revision': 0}))
-        self.assert_rejected(lambda: self.as_user(self.env['stock.warehouse']).create({'name': 'Bad', 'code': 'BAD', 'gt_dock_revision': 1}))
+            self.assert_access_denied(lambda: self.as_user(record).unlink())
+        self.assert_access_denied(lambda: self.a1.write({'gt_dock_revision': 0}))
+        self.assert_access_denied(lambda: self.as_user(self.a1).write({'gt_dock_revision': 0}))
+        self.assert_access_denied(lambda: self.as_user(self.env['stock.warehouse']).create({'name': 'Bad', 'code': 'BAD', 'gt_dock_revision': 1}))
 
     def test_multi_record_write_and_rollback(self):
         doors = self.as_user(self.loading | self.unloading)
@@ -196,10 +199,25 @@ class TestConfiguration(DockCase):
         self.as_user(self.loading).write({'name': 'Tracked name'})
         self.env.flush_all()
         self.assertTrue(self.loading.message_ids)
-        attachment = self.env['ir.attachment'].create({'name': 'private.txt', 'datas': 'cHJpdmF0ZQ==', 'res_model': self.other._name, 'res_id': self.other.id})
-        self.assert_rejected(lambda: self.as_user(attachment).read(['datas']))
-        self.assert_rejected(lambda: self.as_user(self.other).message_post(body='Cross-company'))
-        self.assert_rejected(lambda: self.as_user(self.loading, 'scheduler').message_post(body='Unauthorized configuration chatter'))
+        attachment = self.env['ir.attachment'].create({'name': 'private.txt', 'raw': b'private', 'res_model': self.other._name, 'res_id': self.other.id})
+        self.assertEqual(bytes(self.as_user(attachment, companies=[self.company_b.id]).raw), b'private')
+        self.assert_access_denied(lambda: self.as_user(attachment).read(['raw']))
+        self.assert_access_denied(lambda: self.as_user(self.other).message_post(body='Cross-company'))
+        self.assert_access_denied(lambda: self.as_user(self.loading, 'scheduler').message_post(body='Unauthorized configuration chatter'))
+        message = self.other.message_post(body='Company B internal configuration')
+        self.assert_access_denied(lambda: self.as_user(message).read(['body']))
+
+    def test_defaults_and_nested_working_periods(self):
+        dock = self.as_user(self.env['gt.dock.door']).with_context(default_warehouse_id=self.a1.id).create({
+            'name': 'Default warehouse', 'code': 'DEFAULT', 'company_id': self.company_a.id})
+        self.assertEqual(dock.warehouse_id, self.a1)
+        line = self.as_user(self.env['gt.dock.schedule.line']).with_context(default_schedule_id=self.schedule.id).create({
+            'weekday': '1', 'opening_time': 8, 'closing_time': 9})
+        self.assertEqual(line.warehouse_id, self.a1)
+        self.assert_rejected(lambda: self.as_user(self.schedule).write({'line_ids': [
+            Command.create({'weekday': '2', 'opening_time': 8, 'closing_time': 10}),
+            Command.create({'weekday': '2', 'opening_time': 9, 'closing_time': 11})]}))
+        self.assertFalse(self.schedule.line_ids.filtered(lambda r: r.weekday == '2'))
 
     def test_stock_unchanged(self):
         before = {model: self.env[model].search_count([]) for model in ('stock.move', 'stock.quant', 'stock.picking')}
