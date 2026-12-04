@@ -1,0 +1,358 @@
+"""Durable notification intents. All mutations are private business services.
+
+Warehouse revision updates serialize policy, lifecycle and queue creation under
+PostgreSQL repeatable read. Serialization errors must reach the outer retry.
+"""
+from datetime import timedelta
+import hashlib
+
+from markupsafe import Markup, escape
+from psycopg2 import OperationalError, IntegrityError
+
+from odoo import api, fields, models, _
+from odoo.exceptions import AccessError, ValidationError
+from odoo.fields import Domain
+from odoo.tools import email_normalize
+
+from .booking import ROLES
+
+BUSINESS = ('confirmed', 'rescheduled', 'cancelled')
+ALERTS = ('late_arrival', 'excessive_waiting', 'active_overrun', 'no_show_candidate',
+          'planned_slot_expired', 'effective_maintenance_conflict', 'cancelled_linked_transfer')
+MANAGER = ROLES + 'group_dock_manager'
+
+
+def valid_owner(user, booking, manager=False):
+    return bool(user and user.active and not user.share and booking.company_id in user.company_ids
+                and (not manager or user.has_group(MANAGER))
+                and booking.with_user(user).with_context(allowed_company_ids=[booking.company_id.id]).has_access('read'))
+
+
+class NotificationSchedule(models.Model):
+    _inherit = 'gt.dock.schedule'
+
+    notification_internal = fields.Boolean(string='Enable operational activities', default=False, groups=MANAGER)
+    notification_external = fields.Boolean(string='Enable external email', default=False, groups=MANAGER)
+    notification_confirmed = fields.Boolean(string='Confirmation emails', groups=MANAGER)
+    notification_rescheduled = fields.Boolean(string='Rescheduling emails', groups=MANAGER)
+    notification_cancelled = fields.Boolean(string='Cancellation emails', groups=MANAGER)
+    notification_late_arrival = fields.Boolean(string='Late arrival', default=True, groups=MANAGER)
+    notification_excessive_waiting = fields.Boolean(string='Excessive waiting', default=True, groups=MANAGER)
+    notification_active_overrun = fields.Boolean(string='Dock overrun', default=True, groups=MANAGER)
+    notification_no_show_candidate = fields.Boolean(string='No-show review', default=True, groups=MANAGER)
+    notification_planned_slot_expired = fields.Boolean(string='Overdue not started', default=True, groups=MANAGER)
+    notification_effective_maintenance_conflict = fields.Boolean(string='Active maintenance conflict', default=True, groups=MANAGER)
+    notification_cancelled_linked_transfer = fields.Boolean(string='Cancelled linked transfer', default=True, groups=MANAGER)
+    notification_owner_id = fields.Many2one('res.users', string='Notification owner', groups=MANAGER)
+    notification_manager_ids = fields.Many2many('res.users', 'gt_dock_notify_manager_rel', string='Manager fallback recipients', groups=MANAGER)
+    notification_partner_ids = fields.Many2many('res.partner', 'gt_dock_notify_partner_rel', string='Authorized external contacts', groups=MANAGER,
+        help='Only the booking carrier or booking contact in this allowlist can receive business emails. No followers are subscribed.')
+    notification_scan_id = fields.Integer(readonly=True, copy=False, groups=MANAGER)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if 'default_notification_scan_id' in self.env.context or any('notification_scan_id' in v for v in vals_list):
+            raise AccessError(_('The notification scan cursor is internal.'))
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if 'notification_scan_id' in vals:
+            raise AccessError(_('The notification scan cursor is internal.'))
+        return super().write(vals)
+
+    @api.constrains('notification_owner_id', 'notification_manager_ids', 'notification_partner_ids', 'company_id')
+    def _validate_notification_recipients(self):
+        for s in self:
+            for user in s.notification_owner_id | s.notification_manager_ids:
+                if (not user.active or user.share or s.company_id not in user.company_ids
+                        or not any(user.has_group(ROLES + 'group_dock_' + role)
+                                   for role in ('scheduler', 'gate_operator', 'operator', 'manager'))
+                        or (user in s.notification_manager_ids and not user.has_group(MANAGER))):
+                    raise ValidationError(_('Notification recipients must be authorized internal dock users in the warehouse company.'))
+            for p in s.notification_partner_ids:
+                if (p.company_id and p.company_id != s.company_id) or not p.active or not email_normalize(p.email) or any(c in p.email for c in '\r\n'):
+                    raise ValidationError(_('External contacts require a valid single email and a compatible company.'))
+
+
+class DockNotification(models.Model):
+    _name = 'gt.dock.notification'
+    _description = 'Dock Notification History'
+    _order = 'id desc'
+    _check_company_auto = True
+    _rec_name = 'summary'
+
+    company_id = fields.Many2one('res.company', required=True, index=True)
+    warehouse_id = fields.Many2one('stock.warehouse', required=True, check_company=True, ondelete='restrict', index=True)
+    booking_id = fields.Many2one('gt.dock.booking', required=True, check_company=True, ondelete='restrict', index=True)
+    event_id = fields.Many2one('gt.dock.event', check_company=True, ondelete='restrict', index=True)
+    notification_type = fields.Selection([(k, k.replace('_', ' ').title()) for k in BUSINESS + ALERTS], required=True, index=True)
+    channel = fields.Selection([('email', 'Email'), ('activity', 'Activity')], required=True)
+    recipient_user_id = fields.Many2one('res.users', ondelete='restrict')
+    recipient_partner_id = fields.Many2one('res.partner', ondelete='restrict', groups=MANAGER)
+    recipient_email = fields.Char(groups=MANAGER)
+    recipient_identity = fields.Char(required=True)
+    episode_identity = fields.Char(required=True)
+    deduplication_key = fields.Char(required=True, index=True)
+    state = fields.Selection([(s, s.title()) for s in ('pending', 'queued', 'completed', 'failed', 'skipped')], default='pending', required=True, index=True)
+    condition_active = fields.Boolean(default=False, index=True)
+    resolved_datetime = fields.Datetime()
+    queued_datetime = fields.Datetime()
+    last_attempt_datetime = fields.Datetime()
+    next_retry_datetime = fields.Datetime(index=True)
+    attempt_count = fields.Integer(default=0)
+    mail_activity_id = fields.Many2one('mail.activity', ondelete='set null')
+    mail_message_id = fields.Many2one('mail.message', ondelete='set null', groups=MANAGER)
+    mail_mail_id = fields.Many2one('mail.mail', ondelete='set null', groups=MANAGER)
+    last_error = fields.Char()
+    summary = fields.Char(required=True)
+    snapshot_html = fields.Html(readonly=True, groups=MANAGER)
+    _dedup_unique = models.Constraint('UNIQUE(deduplication_key)', 'A notification intent already exists for this recipient and episode.')
+    _processing_index = models.Index('(state, next_retry_datetime, id)')
+
+    @api.model
+    def _access_domain(self, operation):
+        domain = super()._access_domain(operation)
+        if self.env.su or domain.is_false():
+            return domain
+        return domain & Domain('booking_id', 'any!', self.env['gt.dock.booking']._search([]))
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        raise AccessError(_('Notifications are created only by authorized business services.'))
+
+    def write(self, vals):
+        raise AccessError(_('Notification evidence is managed by its processor.'))
+
+    def unlink(self):
+        raise AccessError(_('Notification history cannot be deleted.'))
+
+    def _set(self, **vals):
+        return super(DockNotification, self.sudo()).write(vals)
+
+    @api.model
+    def _intent(self, booking, kind, episode, channel, user=None, partner=None, event=None):
+        recipient = 'user:%s' % user.id if user else ('partner:%s:%s' % (partner.id, email_normalize(partner.email)) if partner else 'missing')
+        key = hashlib.sha256(('%s|%s|%s|%s|%s' % (booking.id, kind, episode, channel, recipient)).encode()).hexdigest()
+        existing = self.sudo().search([('deduplication_key', '=', key)], limit=1)
+        if existing:
+            return existing
+        summary = _('Dock appointment %s — %s', booking.name, kind.replace('_', ' '))
+        vals = dict(company_id=booking.company_id.id, warehouse_id=booking.warehouse_id.id,
+            booking_id=booking.id, event_id=event.id if event else False,
+            notification_type=kind, episode_identity=str(episode), channel=channel,
+            recipient_identity=recipient, deduplication_key=key, summary=summary,
+            recipient_user_id=user.id if user else False, recipient_partner_id=partner.id if partner else False,
+            recipient_email=email_normalize(partner.email) if partner else False,
+            condition_active=channel == 'activity', state='pending' if user or partner else 'skipped',
+            last_error=False if user or partner else _('No authorized recipient configured.'))
+        if event:
+            def local(value):
+                if not value: return ''
+                import pytz
+                return pytz.UTC.localize(value).astimezone(pytz.timezone(event.warehouse_timezone or 'UTC')).strftime('%Y-%m-%d %H:%M %Z')
+            content = [( _('Company'), booking.company_id.name), (_('Appointment'), event.booking_reference),
+                       (_('Warehouse'), event.warehouse_label), (_('Warehouse timezone'), event.warehouse_timezone),
+                       (_('Vehicle'), (event.operational_snapshot or {}).get('vehicle_registration', '')),
+                       (_('Operation'), booking.operation_type)]
+            if kind in ('rescheduled', 'cancelled'):
+                content += [(_('Previous dock'), event.previous_dock_label),
+                            (_('Previous start'), local(event.previous_planned_start)), (_('Previous end'), local(event.previous_planned_end))]
+            if kind != 'cancelled':
+                content += [(_('Dock'), event.new_dock_label), (_('Start'), local(event.new_planned_start)), (_('End'), local(event.new_planned_end))]
+            vals['snapshot_html'] = Markup('<div>%s<p>%s</p></div>') % (Markup('').join(
+                Markup('<p><strong>%s:</strong> %s</p>') % (label, value or '') for label, value in content),
+                _('Contact the warehouse to coordinate this appointment.'))
+        return super(DockNotification, self.sudo()).create(vals)
+
+    @api.model
+    def _schedule(self, booking):
+        return self.env['gt.dock.schedule'].sudo().search([('warehouse_id', '=', booking.warehouse_id.id)], limit=1)
+
+    @api.model
+    def _owners(self, booking, schedule, manager=False):
+        candidates = schedule.notification_owner_id | booking.responsible_user_id
+        for user in candidates:
+            if valid_owner(user, booking, manager):
+                return user
+        return schedule.notification_manager_ids.filtered(lambda u: valid_owner(u, booking, True))
+
+    @api.model
+    def _event_intents(self, booking, event):
+        s = self._schedule(booking)
+        kind = event.event_type
+        if kind in BUSINESS and s and s.notification_external and s['notification_' + kind]:
+            if kind == 'cancelled' and event.previous_state == 'draft': return
+            partners = (booking.carrier_id | booking.partner_id) & s.notification_partner_ids
+            partners = partners.filtered(lambda p: p.active and (not p.company_id or p.company_id == booking.company_id)
+                                         and email_normalize(p.email) and not any(c in p.email for c in '\r\n'))
+            for partner in partners:
+                self._intent(booking, kind, 'event:%s' % event.id, 'email', partner=partner, event=event)
+            if not partners:
+                self._intent(booking, kind, 'event:%s' % event.id, 'email', event=event)
+        if kind == 'arrived' and s and s.notification_internal and s.notification_late_arrival:
+            snap = event.operational_snapshot
+            arrival = fields.Datetime.to_datetime(snap.get('actual_arrival'))
+            if arrival and arrival > event.new_planned_start + timedelta(minutes=snap.get('effective_late_grace', 0)):
+                owners = self._owners(booking, s)
+                for user in owners:
+                    self._intent(booking, 'late_arrival', 'event:%s' % event.id, 'activity', user=user, event=event)
+                if not owners:
+                    self._intent(booking, 'late_arrival', 'event:%s' % event.id, 'activity', event=event)
+
+    @api.model
+    def _episode(self, booking, kind):
+        # Revision changes only on legitimate rescheduling, never on refresh or acknowledgment.
+        return 'plan:%s' % booking.reschedule_count
+
+    @api.model
+    def _reconcile(self, bookings, cutoff):
+        metrics = bookings._operational_metrics_at(cutoff)
+        for b in bookings:
+            s = self._schedule(b)
+            existing = self.sudo().search([('booking_id', '=', b.id), ('channel', '=', 'activity'), ('condition_active', '=', True)])
+            codes = set(metrics[b.id]['exception_codes'])
+            enabled = {k for k in ALERTS if s and s.notification_internal and s['notification_' + k]}
+            for n in existing:
+                if n.notification_type == 'late_arrival':
+                    continue  # historical event notification; acknowledgment is separate from classification
+                if n.notification_type not in codes & enabled or n.episode_identity != self._episode(b, n.notification_type):
+                    n._resolve(cutoff)
+            for kind in (codes & enabled) - {'late_arrival'}:
+                owners = self._owners(b, s, manager=kind == 'no_show_candidate')
+                # Existing episode survives recipient changes and manual acknowledgment.
+                if self.sudo().search_count([('booking_id', '=', b.id), ('notification_type', '=', kind),
+                    ('episode_identity', '=', self._episode(b, kind))], limit=1): continue
+                for user in owners:
+                    self._intent(b, kind, self._episode(b, kind), 'activity', user=user)
+                if not owners:
+                    self._intent(b, kind, self._episode(b, kind), 'activity')
+
+    def _resolve(self, cutoff):
+        if self.mail_activity_id.exists():
+            self.mail_activity_id.action_feedback(feedback=_('Dock condition resolved.'))
+        self._set(condition_active=False, resolved_datetime=cutoff,
+                  state='skipped' if self.state in ('pending', 'failed') else self.state,
+                  next_retry_datetime=False)
+
+    @api.model
+    def _cron_monitor(self):
+        cutoff = fields.Datetime.now()
+        # Explicit company contexts; cursor rotates bounded batches rather than starving later records.
+        for company in self.env['res.company'].search([]):
+            service = self.with_company(company).with_context(allowed_company_ids=[company.id])
+            for s in service.env['gt.dock.schedule'].search([('company_id', '=', company.id)]):
+                service.env['gt.dock.door']._lock_warehouses(s.warehouse_id)
+                s.invalidate_recordset()
+                Booking = service.env['gt.dock.booking']
+                domain = [('warehouse_id', '=', s.warehouse_id.id), ('state', 'in', ['confirmed', 'arrived', 'in_progress', 'operation_completed'])]
+                batch = Booking.search(domain + [('id', '>', s.notification_scan_id)], order='id', limit=200)
+                if not batch:
+                    batch = Booking.search(domain, order='id', limit=200)
+                service._reconcile(batch, cutoff)
+                super(NotificationSchedule, s).write({'notification_scan_id': batch[-1].id if batch else 0})
+
+    def _eligible(self, cutoff):
+        self.ensure_one()
+        b, kind = self.booking_id, self.notification_type
+        s = self._schedule(b)
+        if not s or not s['notification_' + kind]: return False
+        if self.channel == 'email':
+            p = self.recipient_partner_id
+            if not (s.notification_external and p.active and p in s.notification_partner_ids
+                    and p in (b.carrier_id | b.partner_id) and (not p.company_id or p.company_id == b.company_id)
+                    and self.recipient_email == email_normalize(p.email) and not any(c in (p.email or '') for c in '\r\n')): return False
+            latest = b.event_ids.filtered(lambda e: e.event_type in BUSINESS).sorted('id')[-1:]
+            return latest == self.event_id and (kind == 'cancelled' or b.state == 'confirmed')
+        if not s.notification_internal or not valid_owner(self.recipient_user_id, b, kind == 'no_show_candidate'): return False
+        if self.recipient_user_id not in self._owners(b, s, kind == 'no_show_candidate'): return False
+        if kind == 'late_arrival': return True  # original arrival classification, not a recalculated historical flag
+        return self.episode_identity == self._episode(b, kind) and kind in b._operational_metrics_at(cutoff)[b.id]['exception_codes']
+
+    def _prepare(self, cutoff):
+        self.ensure_one()
+        if not self._eligible(cutoff):
+            if self.channel == 'activity': self._resolve(cutoff)
+            self._set(state='skipped', last_error=_('Disabled, obsolete, or no longer authorized.'), next_retry_datetime=False)
+            return
+        if self.channel == 'email':
+            template = self.env.ref(ROLES + 'mail_template_dock_' + self.notification_type)
+            mail_id = template.with_company(self.company_id).send_mail(self.id, force_send=False,
+                email_values={'email_to': self.recipient_email, 'recipient_ids': [(5, 0, 0)],
+                              'email_cc': False, 'auto_delete': False})
+            mail = self.env['mail.mail'].browse(mail_id)
+            self._set(mail_mail_id=mail.id, mail_message_id=mail.mail_message_id.id)
+        else:
+            metrics = self.booking_id._operational_metrics_at(cutoff)[self.booking_id.id]
+            b = self.booking_id
+            note = Markup('<p>%s</p><p>%s | %s</p><p>%s</p><p>%s</p>') % (
+                self.summary, b.vehicle_registration, b.dock_id.display_name,
+                _('Waiting: %s minutes; overrun: %s minutes. Threshold: %s minutes.',
+                    metrics['live_waiting_minutes'] if metrics['live_waiting_minutes'] is not None else '—',
+                    metrics['live_overrun_minutes'] if metrics['live_overrun_minutes'] is not None else '—', b.effective_waiting_threshold),
+                _('Review the appointment and coordinate the authorized operation. Automation does not change its state.'))
+            activity = self.env['mail.activity'].with_context(mail_activity_quick_update=True).create(dict(
+                res_model_id=self.env['ir.model']._get_id('gt.dock.booking'), res_id=b.id,
+                activity_type_id=self.env.ref('mail.mail_activity_data_todo').id,
+                user_id=self.recipient_user_id.id, summary=self.summary, note=note,
+                date_deadline=fields.Date.to_date(cutoff)))
+            self._set(mail_activity_id=activity.id)
+        self._set(state='queued', queued_datetime=cutoff, last_error=False, next_retry_datetime=False)
+
+    @api.model
+    def _cron_process(self):
+        cutoff = fields.Datetime.now()
+        for company in self.env['res.company'].search([]):
+            service = self.with_company(company).with_context(allowed_company_ids=[company.id])
+            records = service.search([('company_id', '=', company.id), ('state', 'in', ['pending', 'failed']),
+                ('attempt_count', '<', 3), '|', ('next_retry_datetime', '=', False), ('next_retry_datetime', '<=', cutoff)], order='warehouse_id,id', limit=200)
+            # Collect ALL warehouses before any per-record work; matches lifecycle lock order.
+            service.env['gt.dock.door']._lock_warehouses(records.warehouse_id)
+            records.invalidate_recordset()
+            for n in records:
+                if n.state not in ('pending', 'failed') or n.attempt_count >= 3: continue
+                attempt = n.attempt_count + 1
+                try:
+                    with self.env.cr.savepoint():
+                        n._set(attempt_count=attempt, last_attempt_datetime=cutoff)
+                        n._prepare(cutoff)
+                except (OperationalError, IntegrityError):
+                    raise  # never continue with a stale transaction snapshot
+                except Exception:
+                    # Do not persist arbitrary exception text, credentials or rendered bodies.
+                    n._set(state='failed', attempt_count=attempt, last_attempt_datetime=cutoff,
+                        next_retry_datetime=cutoff + timedelta(minutes=5 * attempt) if attempt < 3 else False,
+                        last_error=_('Notification preparation failed. Manager: review recipient, template and mail configuration.'))
+            queued = service.search([('company_id', '=', company.id), ('state', '=', 'queued')], order='warehouse_id,id', limit=200)
+            service.env['gt.dock.door']._lock_warehouses(queued.warehouse_id)
+            for n in queued:
+                if n.channel == 'activity':
+                    if not n.mail_activity_id.exists() or not n.mail_activity_id.active:
+                        n._set(state='completed')  # acknowledgment; identity remains durable
+                elif n.mail_mail_id.state == 'sent':
+                    n._set(state='completed')  # SMTP accepted, not inbox delivery/read
+                elif n.mail_mail_id.state in ('exception', 'cancel'):
+                    n._set(state='failed', attempt_count=3, last_error=_('Mail queue failed or cancelled. Review outgoing mail; automatic resend is disabled.'))
+                elif not n.mail_mail_id:
+                    n._set(state='failed', attempt_count=3, last_error=_('Mail queue evidence missing; delivery is uncertain. Do not resend without review.'))
+
+    def action_retry_preparation(self):
+        if not self.env.user.has_group(MANAGER): raise AccessError(_('Only Dock Managers can retry preparation.'))
+        self.check_access('read')
+        self.env['gt.dock.door']._lock_warehouses(self.warehouse_id)
+        self.invalidate_recordset()
+        for n in self:
+            if n.state != 'failed' or n.mail_mail_id or n.queued_datetime:
+                raise ValidationError(_('Only failed preparation with no prior queue creation can be retried. Review uncertain delivery in the standard mail queue.'))
+            n._set(state='pending', attempt_count=0, next_retry_datetime=False, last_error=False)
+        return True
+
+
+class NotificationBooking(models.Model):
+    _inherit = 'gt.dock.booking'
+
+    def _event(self, kind, **kwargs):
+        event = super()._event(kind, **kwargs)
+        # No template rendering or SMTP here. Durable intent shares the event transaction.
+        self.env['gt.dock.notification']._event_intents(self, event)
+        self.env['gt.dock.notification']._reconcile(self, fields.Datetime.now())
+        return event
