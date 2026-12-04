@@ -48,15 +48,16 @@ class NotificationSchedule(models.Model):
     notification_partner_ids = fields.Many2many('res.partner', 'gt_dock_notify_partner_rel', string='Authorized external contacts', groups=MANAGER,
         help='Only the booking carrier or booking contact in this allowlist can receive business emails. No followers are subscribed.')
     notification_scan_id = fields.Integer(readonly=True, copy=False, groups=MANAGER)
+    notification_event_scan_id = fields.Integer(readonly=True, copy=False, groups=MANAGER)
 
     @api.model_create_multi
     def create(self, vals_list):
-        if 'default_notification_scan_id' in self.env.context or any('notification_scan_id' in v for v in vals_list):
+        if any('default_' + k in self.env.context or any(k in v for v in vals_list) for k in ('notification_scan_id', 'notification_event_scan_id')):
             raise AccessError(_('The notification scan cursor is internal.'))
         return super().create(vals_list)
 
     def write(self, vals):
-        if 'notification_scan_id' in vals:
+        if {'notification_scan_id', 'notification_event_scan_id'} & vals.keys():
             raise AccessError(_('The notification scan cursor is internal.'))
         return super().write(vals)
 
@@ -180,20 +181,19 @@ class DockNotification(models.Model):
     def _event_intents(self, booking, event):
         s = self._schedule(booking)
         kind = event.event_type
-        if kind in BUSINESS and s and s.notification_external and s['notification_' + kind]:
+        envelope = event.notification_envelope or {}
+        if kind in BUSINESS and envelope.get('external_enabled'):
             if kind == 'cancelled' and event.previous_state == 'draft': return
-            partners = (booking.carrier_id | booking.partner_id) & s.notification_partner_ids
-            partners = partners.filtered(lambda p: p.active and (not p.company_id or p.company_id == booking.company_id)
-                                         and email_normalize(p.email) and not any(c in p.email for c in '\r\n'))
+            partners = self.env['res.partner'].sudo().browse([p[0] for p in envelope['external']])
             for partner in partners:
                 self._intent(booking, kind, 'event:%s' % event.id, 'email', partner=partner, event=event)
             if not partners:
                 self._intent(booking, kind, 'event:%s' % event.id, 'email', event=event)
-        if kind == 'arrived' and s and s.notification_internal and s.notification_late_arrival:
+        if kind == 'arrived' and envelope.get('late_enabled'):
             snap = event.operational_snapshot
             arrival = fields.Datetime.to_datetime(snap.get('actual_arrival'))
             if arrival and arrival > event.new_planned_start + timedelta(minutes=snap.get('effective_late_grace', 0)):
-                owners = self._owners(booking, s)
+                owners = self.env['res.users'].sudo().browse(envelope['late'])
                 for user in owners:
                     self._intent(booking, 'late_arrival', 'event:%s' % event.id, 'activity', user=user, event=event)
                 if not owners:
@@ -237,6 +237,7 @@ class DockNotification(models.Model):
     @api.model
     def _cron_monitor(self):
         cutoff = fields.Datetime.now()
+        self.env['gt.dock.door']._lock_warehouses(self.env['gt.dock.schedule'].search([]).warehouse_id)
         # Explicit company contexts; cursor rotates bounded batches rather than starving later records.
         for company in self.env['res.company'].search([]):
             service = self.with_company(company).with_context(allowed_company_ids=[company.id])
@@ -251,6 +252,22 @@ class DockNotification(models.Model):
                 service._reconcile(batch, cutoff)
                 super(NotificationSchedule, s).write({'notification_scan_id': batch[-1].id if batch else 0})
 
+    @api.model
+    def _drain_events(self):
+        self.env['gt.dock.door']._lock_warehouses(self.env['gt.dock.schedule'].with_context(active_test=False).search([]).warehouse_id)
+        for company in self.env['res.company'].search([]):
+            service = self.with_company(company).with_context(allowed_company_ids=[company.id])
+            schedules = service.env['gt.dock.schedule'].with_context(active_test=False).search([('company_id', '=', company.id)])
+            service.env['gt.dock.door']._lock_warehouses(schedules.warehouse_id)
+            for s in schedules:
+                s.invalidate_recordset()
+                events = service.env['gt.dock.event'].search([('company_id', '=', company.id),
+                    ('booking_id.warehouse_id', '=', s.warehouse_id.id), ('id', '>', s.notification_event_scan_id)], order='id', limit=200)
+                for event in events:
+                    if event.notification_envelope:
+                        service._event_intents(event.booking_id, event)
+                super(NotificationSchedule, s).write({'notification_event_scan_id': events[-1].id if events else s.notification_event_scan_id})
+
     def _eligible(self, cutoff):
         self.ensure_one()
         b, kind = self.booking_id, self.notification_type
@@ -261,6 +278,7 @@ class DockNotification(models.Model):
             if not (s.notification_external and p.active and p in s.notification_partner_ids
                     and p in (b.carrier_id | b.partner_id) and (not p.company_id or p.company_id == b.company_id)
                     and self.recipient_email == email_normalize(p.email) and not any(c in (p.email or '') for c in '\r\n')): return False
+            if [p.id, self.recipient_email] not in (self.event_id.notification_envelope or {}).get('external', []): return False
             latest = b.event_ids.filtered(lambda e: e.event_type in BUSINESS).sorted('id')[-1:]
             return latest == self.event_id and (kind == 'cancelled' or b.state == 'confirmed')
         if not s.notification_internal or not valid_owner(self.recipient_user_id, b, kind == 'no_show_candidate'): return False
@@ -300,13 +318,15 @@ class DockNotification(models.Model):
 
     @api.model
     def _cron_process(self):
+        self._drain_events()
         cutoff = fields.Datetime.now()
         for company in self.env['res.company'].search([]):
             service = self.with_company(company).with_context(allowed_company_ids=[company.id])
             records = service.search([('company_id', '=', company.id), ('state', 'in', ['pending', 'failed']),
                 ('attempt_count', '<', 3), '|', ('next_retry_datetime', '=', False), ('next_retry_datetime', '<=', cutoff)], order='warehouse_id,id', limit=200)
             # Collect ALL warehouses before any per-record work; matches lifecycle lock order.
-            service.env['gt.dock.door']._lock_warehouses(records.warehouse_id)
+            queued = service.search([('company_id', '=', company.id), ('state', '=', 'queued')], order='warehouse_id,id', limit=200)
+            service.env['gt.dock.door']._lock_warehouses(records.warehouse_id | queued.warehouse_id)
             records.invalidate_recordset()
             for n in records:
                 if n.state not in ('pending', 'failed') or n.attempt_count >= 3: continue
@@ -322,8 +342,6 @@ class DockNotification(models.Model):
                     n._set(state='failed', attempt_count=attempt, last_attempt_datetime=cutoff,
                         next_retry_datetime=cutoff + timedelta(minutes=5 * attempt) if attempt < 3 else False,
                         last_error=_('Notification preparation failed. Manager: review recipient, template and mail configuration.'))
-            queued = service.search([('company_id', '=', company.id), ('state', '=', 'queued')], order='warehouse_id,id', limit=200)
-            service.env['gt.dock.door']._lock_warehouses(queued.warehouse_id)
             for n in queued:
                 if n.channel == 'activity':
                     if not n.mail_activity_id.exists() or not n.mail_activity_id.active:
@@ -352,7 +370,29 @@ class NotificationBooking(models.Model):
 
     def _event(self, kind, **kwargs):
         event = super()._event(kind, **kwargs)
-        # No template rendering or SMTP here. Durable intent shares the event transaction.
-        self.env['gt.dock.notification']._event_intents(self, event)
-        self.env['gt.dock.notification']._reconcile(self, fields.Datetime.now())
+        # Lifecycle has no dependency on mail, template rendering or intent processing.
+        # The immutable event envelope itself is the transactional outbox.
         return event
+
+
+class NotificationEvent(models.Model):
+    _inherit = 'gt.dock.event'
+
+    notification_envelope = fields.Json(readonly=True, groups=MANAGER)
+
+    @api.model
+    def _record_event(self, values):
+        b = self.env['gt.dock.booking'].sudo().browse(values['booking_id'])
+        service = self.env['gt.dock.notification']
+        s = service._schedule(b)
+        kind = values['event_type']
+        envelope = {}
+        if s and kind in BUSINESS and s.notification_external and s['notification_' + kind] and not (kind == 'cancelled' and values.get('previous_state') == 'draft'):
+            partners = ((b.carrier_id | b.partner_id) & s.notification_partner_ids).filtered(lambda p:
+                p.active and (not p.company_id or p.company_id == b.company_id) and email_normalize(p.email) and not any(c in p.email for c in '\r\n'))
+            envelope['external'] = [[p.id, email_normalize(p.email)] for p in partners]
+            envelope['external_enabled'] = True
+        if s and kind == 'arrived' and s.notification_internal and s.notification_late_arrival:
+            envelope['late'] = service._owners(b, s).ids
+            envelope['late_enabled'] = True
+        return super()._record_event(dict(values, notification_envelope=envelope))
