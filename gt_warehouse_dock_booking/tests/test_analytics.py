@@ -122,6 +122,10 @@ class TestAnalytics(DockCase):
         self.assertEqual(p['start_delay']['average'], 40)
         self.assertEqual(p['arrival_delay']['average'], 35)
         self.assertEqual(p['late_rate'], 100)
+        self.assertEqual(p['on_time_arrivals'],0)
+        self.assertEqual(p['delayed_starts'],1)
+        self.assertEqual(p['on_time_starts'],0)
+        self.assertEqual(p['start_delay']['maximum'],40)
 
     def test_rescheduling_counts_appointments_and_events(self):
         b = self.booking()

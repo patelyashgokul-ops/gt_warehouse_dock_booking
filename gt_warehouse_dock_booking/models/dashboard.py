@@ -187,6 +187,9 @@ class DockDashboard(models.AbstractModel):
         result['vehicles_departed'] = result['turnaround']['count']
         result['late_samples'] = sum(samples[b.id]['late'] is not None for b in bookings)
         result['late_count'] = sum(samples[b.id]['late'] is True for b in bookings)
+        result['on_time_arrivals'] = result['late_samples'] - result['late_count']
+        result['delayed_starts'] = sum((samples[b.id]['start_delay'] or 0) > 0 for b in bookings)
+        result['on_time_starts'] = result['start_delay']['count'] - result['delayed_starts']
         result['late_rate'] = ratio(result['late_count'], result['late_samples'])
         result['waiting_breach_samples'] = sum(samples[b.id]['waiting_breach'] is not None for b in bookings)
         result['waiting_breach_count'] = sum(samples[b.id]['waiting_breach'] is True for b in bookings)
