@@ -6,10 +6,10 @@ PostgreSQL repeatable read. Serialization errors must reach the outer retry.
 from datetime import timedelta
 import hashlib
 
-from markupsafe import Markup, escape
+from markupsafe import Markup
 from psycopg2 import OperationalError, IntegrityError
 
-from odoo import api, fields, models, _
+from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Domain
 from odoo.tools import email_normalize
@@ -160,14 +160,17 @@ class DockNotification(models.Model):
             condition_active=channel == 'activity' and kind != 'late_arrival', state='pending' if user or partner else 'skipped',
             last_error=False if user or partner else self.env._('No authorized recipient configured.'))
         if event:
+            envelope = event.notification_envelope or {}
             def local(value):
                 if not value: return ''
                 import pytz
                 return pytz.UTC.localize(value).astimezone(pytz.timezone(event.warehouse_timezone or 'UTC')).strftime('%Y-%m-%d %H:%M %Z')
-            content = [( self.env._('Company'), booking.company_id.name), (self.env._('Appointment'), event.booking_reference),
+            content = [( self.env._('Company'), envelope.get('company_name', booking.company_id.name)), (self.env._('Appointment'), event.booking_reference),
                        (self.env._('Warehouse'), event.warehouse_label), (self.env._('Warehouse timezone'), event.warehouse_timezone),
                        (self.env._('Vehicle'), (event.operational_snapshot or {}).get('vehicle_registration', '')),
-                       (self.env._('Operation'), booking.operation_type)]
+                       (self.env._('Operation'), envelope.get('operation_label', booking.operation_type)),
+                       (self.env._('Company contact email'), envelope.get('company_email', '')),
+                       (self.env._('Company contact phone'), envelope.get('company_phone', ''))]
             if kind in ('rescheduled', 'cancelled'):
                 content += [(self.env._('Previous dock'), event.previous_dock_label),
                             (self.env._('Previous start'), local(event.previous_planned_start)), (self.env._('Previous end'), local(event.previous_planned_end))]
@@ -175,7 +178,7 @@ class DockNotification(models.Model):
                 content += [(self.env._('Dock'), event.new_dock_label), (self.env._('Start'), local(event.new_planned_start)), (self.env._('End'), local(event.new_planned_end))]
             vals['snapshot_html'] = Markup('<div>%s<p>%s</p></div>') % (Markup('').join(
                 Markup('<p><strong>%s:</strong> %s</p>') % (label, value or '') for label, value in content),
-                self.env._('Contact the warehouse to coordinate this appointment.'))
+                self.env._('Please quote the booking reference on arrival. Contact the warehouse to coordinate this appointment.'))
         return super(DockNotification, self.sudo()).create(vals)
 
     @api.model
@@ -426,6 +429,10 @@ class NotificationEvent(models.Model):
         if s and kind == 'arrived' and s.notification_internal and s.notification_late_arrival:
             envelope['late'] = service._owners(b, s).ids
             envelope['late_enabled'] = True
+        if envelope:
+            envelope.update(company_name=b.company_id.name, company_email=b.company_id.email or '',
+                company_phone=b.company_id.phone or '',
+                operation_label=dict(b._fields['operation_type']._description_selection(self.env)).get(b.operation_type, ''))
         return super()._record_event(dict(values, notification_envelope=envelope, notification_requested=bool(envelope)))
 
 
