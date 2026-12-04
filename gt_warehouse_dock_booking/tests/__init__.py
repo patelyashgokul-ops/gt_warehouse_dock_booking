@@ -4,3 +4,5 @@ from . import test_booking
 from . import test_booking_concurrency
 
 from . import test_operations
+
+from . import test_operations_concurrency
