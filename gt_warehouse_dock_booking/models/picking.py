@@ -1,5 +1,6 @@
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
+from odoo.fields import Domain
 
 from .booking import ROLES
 
@@ -15,6 +16,13 @@ class DockBookingPicking(models.Model):
     picking_reference = fields.Char(readonly=True)
 
     _pair_unique = models.Constraint('UNIQUE(booking_id, picking_id)', 'This transfer is already linked to this appointment.')
+
+    @api.model
+    def _access_domain(self, operation):
+        domain = super()._access_domain(operation)
+        if self.env.su or domain.is_false():
+            return domain
+        return domain & Domain('booking_id', 'any!', self.env['gt.dock.booking']._search([]))
 
     @api.model_create_multi
     def create(self, vals_list):

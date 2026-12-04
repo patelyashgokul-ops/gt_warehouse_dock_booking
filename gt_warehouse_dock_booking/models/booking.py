@@ -1,5 +1,6 @@
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
+from odoo.fields import Domain
 
 
 ROLES = 'gt_warehouse_dock_booking.'
@@ -357,6 +358,13 @@ class DockEvent(models.Model):
     warehouse_timezone = fields.Char()
 
     _booking_time_index = models.Index('(booking_id, event_datetime, id)')
+
+    @api.model
+    def _access_domain(self, operation):
+        domain = super()._access_domain(operation)
+        if self.env.su or domain.is_false():
+            return domain
+        return domain & Domain('booking_id', 'any!', self.env['gt.dock.booking']._search([]))
 
     @api.model
     def _record_event(self, values):

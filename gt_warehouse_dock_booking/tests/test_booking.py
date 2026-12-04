@@ -467,10 +467,16 @@ class TestBooking(DockCase):
 
     def test_hidden_booking_conflict_and_counts_use_record_rules(self):
         a, b = self.booking(), self.booking()
+        p = self.picking()
+        self.link(a,p)
         a.action_confirm()
         self.env['ir.access'].create(dict(name='Test booking restriction',model_id=self.env['ir.model']._get_id('gt.dock.booking'),operation='crud',domain="[('id', '!=', %s)]" % a.id))
         user_b = self.as_user(b,'scheduler')
         self.assertFalse(user_b.search([('id','=',a.id)]))
+        self.rejected(lambda: self.as_user(a.event_ids,'scheduler').read(['reason']),AccessError)
+        self.assertFalse(self.as_user(a.event_ids,'scheduler').search([('booking_id','=',a.id)]))
+        self.users['scheduler'].write({'group_ids':[Command.link(self.env.ref('stock.group_stock_user').id)]})
+        self.assertEqual(self.as_user(p,'scheduler').gt_dock_booking_count,0)
         self.rejected(user_b.action_confirm,ValidationError)
         self.assertNotIn(a.dock_id.id, user_b.find_available_docks(self.a1.id,'unloading',a.planned_start,a.planned_end))
 
