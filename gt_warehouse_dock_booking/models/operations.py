@@ -443,6 +443,8 @@ class DockOperations(models.Model):
                 exception_identities=[f'{b.id}:{code}:1' for code in exceptions])
         return result
 
+    @api.depends(*TIMES, *POLICY, 'state', 'planned_start', 'planned_end', 'policy_captured', 'dock_id', 'start_exception_codes')
+    @api.depends_context('uid')
     def _compute_operational_metrics(self):
         metrics = self.operational_metrics()
         names = [k for k, f in self._fields.items() if f.compute == '_compute_operational_metrics']
@@ -502,11 +504,10 @@ class DockOperations(models.Model):
         # Maintenance and transfer queries preserve caller rules. Hidden stock
         # details never enter queues or public service results.
         now = fields.Datetime.now()
-        blocks = self.env['gt.dock.block']._search([('start_datetime', '<=', now), ('end_datetime', '>', now)])
-        blocked_docks = Domain('dock_id', 'any', Domain('block_ids', '=', False)) if False else None
-        maintenance = self.env['gt.dock.block'].search([('id', 'in', blocks)]).dock_id
+        maintenance = self.env['gt.dock.block']._read_group([
+            ('start_datetime', '<=', now), ('end_datetime', '>', now)], ['dock_id'], [])
         terms = [Domain('id', 'in', historical),
-            Domain([('state', '=', 'in_progress'), ('dock_id', 'in', maintenance.ids)])]
+            Domain([('state', '=', 'in_progress'), ('dock_id', 'in', [dock.id for (dock,) in maintenance])])]
         if self.env['stock.picking'].has_access('read'):
             cancelled = self.env['stock.picking']._search([('state', '=', 'cancel')])
             terms.append(Domain('picking_link_ids.picking_id', 'in', cancelled))
@@ -537,6 +538,7 @@ class OperationalDoor(models.Model):
     is_currently_blocked = fields.Boolean(compute='_compute_occupancy')
     is_within_working_hours = fields.Boolean(compute='_compute_occupancy')
 
+    @api.depends_context('uid')
     def _compute_occupancy(self):
         self.check_access('read')
         now = fields.Datetime.now()
