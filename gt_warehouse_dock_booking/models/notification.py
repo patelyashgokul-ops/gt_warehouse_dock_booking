@@ -329,21 +329,7 @@ class DockNotification(models.Model):
             # Collect ALL warehouses before any per-record work; matches lifecycle lock order.
             queued = service.search([('company_id', '=', company.id), ('state', '=', 'queued')], order='warehouse_id,id', limit=200)
             service.env['gt.dock.door']._lock_warehouses(records.warehouse_id | queued.warehouse_id)
-            records.invalidate_recordset()
-            for n in records:
-                if n.state not in ('pending', 'failed') or n.attempt_count >= 3: continue
-                attempt = n.attempt_count + 1
-                try:
-                    with self.env.cr.savepoint():
-                        n._set(attempt_count=attempt, last_attempt_datetime=cutoff)
-                        n._prepare(cutoff)
-                except (OperationalError, IntegrityError):
-                    raise  # never continue with a stale transaction snapshot
-                except Exception:
-                    # Do not persist arbitrary exception text, credentials or rendered bodies.
-                    n._set(state='failed', attempt_count=attempt, last_attempt_datetime=cutoff,
-                        next_retry_datetime=cutoff + timedelta(minutes=5 * attempt) if attempt < 3 else False,
-                        last_error=self.env._('Notification preparation failed. Manager: review recipient, template and mail configuration.'))
+            service._process_pending(records, cutoff)
             for n in queued:
                 if n.channel == 'activity':
                     if not n.mail_activity_id.exists() or not n.mail_activity_id.active:
@@ -354,6 +340,25 @@ class DockNotification(models.Model):
                     n._set(state='failed', attempt_count=3, last_error=self.env._('Mail queue failed or cancelled. Review outgoing mail; automatic resend is disabled.'))
                 elif not n.mail_mail_id:
                     n._set(state='failed', attempt_count=3, last_error=self.env._('Mail queue evidence missing; delivery is uncertain. Do not resend without review.'))
+
+    @api.model
+    def _process_pending(self, records, cutoff):
+        self.env['gt.dock.door']._lock_warehouses(records.warehouse_id)
+        records.invalidate_recordset()
+        for n in records:
+            if n.state not in ('pending', 'failed') or n.attempt_count >= 3: continue
+            attempt = n.attempt_count + 1
+            try:
+                with self.env.cr.savepoint():
+                    n._set(attempt_count=attempt, last_attempt_datetime=cutoff)
+                    n._prepare(cutoff)
+            except (OperationalError, IntegrityError):
+                raise  # never continue with a stale transaction snapshot
+            except Exception:
+                # Do not persist arbitrary exception text, credentials or rendered bodies.
+                n._set(state='failed', attempt_count=attempt, last_attempt_datetime=cutoff,
+                    next_retry_datetime=cutoff + timedelta(minutes=5 * attempt) if attempt < 3 else False,
+                    last_error=self.env._('Notification preparation failed. Manager: review recipient, template and mail configuration.'))
 
     def action_retry_preparation(self):
         if not self.env.user.has_group(MANAGER): raise AccessError(self.env._('Only Dock Managers can retry preparation.'))
