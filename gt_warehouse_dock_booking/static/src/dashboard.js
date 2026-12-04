@@ -80,5 +80,23 @@ export class DockControlCenter extends Component {
     }
     bar(value, maximum) { return `width: ${maximum ? Math.max(0, Math.min(100, value / maximum * 100)) : 0}%`; }
     get maxAppointments() { return Math.max(1, ...this.state.data.trends.map(t => t.performance.appointments)); }
+    get trendCharts() {
+        return [
+            ["waiting", "Average finalized waiting · minutes", false],
+            ["turnaround", "Average finalized turnaround · minutes", false],
+            ["utilization", this.state.data.capacity_label + " · %", true],
+            ["late_rate", "Late arrival rate · %", true],
+            ["no_show_rate", "Finalized no-show rate · %", true],
+            ["loading", "Loading appointments", false],
+            ["unloading", "Unloading appointments", false],
+        ].map(([key, title, percentage]) => {
+            const values = this.state.data.trends.map(t => ({
+                period: t.period,
+                value: key === "utilization" ? t.capacity.utilization : ["waiting", "turnaround"].includes(key) ? t.performance[key].average : t.performance[key],
+                samples: ["waiting", "turnaround"].includes(key) ? t.performance[key].count : key === "late_rate" ? t.performance.late_samples : key === "no_show_rate" ? t.performance.resolved_attendance : null,
+            }));
+            return {key, title, values, maximum: percentage ? 100 : Math.max(1, ...values.map(v => v.value ?? 0))};
+        });
+    }
 }
 registry.category("actions").add("gt_dock_dashboard", DockControlCenter);

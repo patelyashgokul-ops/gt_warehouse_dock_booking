@@ -389,6 +389,12 @@ class TestAnalytics(DockCase):
         self.assertAlmostEqual(d['capacity']['utilization'],200/3)
         self.assertEqual(d['warehouses'][0]['capacity'],d['capacity'])
         self.assertEqual(d['trends'][0]['capacity'],d['capacity'])
+        for grouping in ('week','month'):
+            f['grouping']=grouping
+            grouped=self.dashboard(f)
+            self.assertEqual(sum(r['capacity']['available_minutes'] for r in grouped['trends']),720)
+            self.assertEqual(sum(r['capacity']['occupied_minutes'] for r in grouped['trends']),480)
+            self.assertAlmostEqual(grouped['trends'][0]['capacity']['utilization'],200/3)
 
     def test_multiple_warehouse_local_date_cohorts(self):
         schedule=self.env['gt.dock.schedule'].create(dict(company_id=self.company_a.id,warehouse_id=self.a2.id,timezone='Asia/Kolkata'))
@@ -402,3 +408,21 @@ class TestAnalytics(DockCase):
         self.assertEqual(d['performance']['appointments'],2)
         self.assertEqual(len(d['periods']),2)
         self.assertEqual(sum(w['performance']['appointments'] for w in d['warehouses']),2)
+
+    def test_all_card_drilldowns_are_bounded_authorized_actions(self):
+        self.completed()
+        for metric in ('active_docks','occupied_docks','available_docks','blocked_docks','outside_working_docks',
+                       'waiting_vehicles','excessive_waiting','active_overruns','no_show_candidates','overdue_not_started',
+                       'awaiting_departure','live_loading','live_unloading','scheduled','walk_in','loading','unloading',
+                       'confirmed','arrived','in_progress','operations_completed','vehicles_departed','cancelled','no_show',
+                       'rescheduled','rescheduling_events'):
+            with self.subTest(metric=metric), patch.object(fields.Datetime,'now',return_value=datetime(2027,1,5)):
+                action=self.service().get_drilldown(self.filters(),metric)
+                self.assertEqual(action['type'],'ir.actions.act_window')
+                self.assertTrue(action['domain'])
+
+    def test_report_preserves_state_and_preset_filters(self):
+        wizard=self.as_user(self.env['gt.dock.report.wizard']).create(dict(company_id=self.company_a.id,
+            warehouse_ids=[Command.set([self.a1.id])],preset='last_week',state='departed'))
+        self.assertEqual(wizard._filters()['preset'],'last_week')
+        self.assertEqual(wizard._filters()['state'],'departed')

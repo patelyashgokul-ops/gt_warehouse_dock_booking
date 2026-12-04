@@ -389,7 +389,8 @@ class DockDashboard(models.AbstractModel):
     def get_drilldown(self, filters, metric):
         if not isinstance(metric, str):
             raise ValidationError('Invalid KPI identifier.')
-        data = self.get_dashboard(filters)
+        cutoff = fields.Datetime.now()
+        data = self._dashboard(filters, cutoff)
         samples = {'appointments': lambda r: True, 'waiting': lambda r: r['waiting'] is not None,
             'operation': lambda r: r['operation'] is not None, 'turnaround': lambda r: r['turnaround'] is not None,
             'late': lambda r: r['late'] is True, 'no_show': lambda r: r['state'] == 'no_show',
@@ -412,7 +413,7 @@ class DockDashboard(models.AbstractModel):
                      'awaiting_departure': lambda r: r['state'] == 'operation_completed'}
         # In-progress operations without an exception must also contribute to live operation drill-downs.
         if metric in ('live_loading','live_unloading'):
-            _, _, base, _ = self._scope(filters, fields.Datetime.now())
+            _, _, base, _ = self._scope(filters, cutoff)
             records = self._bounded('gt.dock.booking', base + [('state','=','in_progress'),('operation_type','=',metric.removeprefix('live_'))])
             return dict(type='ir.actions.act_window',name='Active operations — refreshed current truth',res_model='gt.dock.booking',
                         view_mode='list,form',domain=[('id','in',records.ids)])

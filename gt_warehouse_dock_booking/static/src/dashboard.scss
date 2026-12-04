@@ -14,5 +14,9 @@
     .gt_capacity_summary { display: flex; gap: 24px; align-items: center; margin-bottom: 16px; strong { font-size: 34px; color: #247a83; } }
     .gt_table { overflow: auto; table { border-collapse: collapse; width: 100%; font-size: 12px; } th { background: #f3f6fa; color: #51627b; white-space: nowrap; } th, td { padding: 12px; border-bottom: 1px solid #e2e8f0; } small { display: block; color: #61718a; } }
     .gt_bar_track { height: 6px; min-width: 100px; background: #e5edf1; border-radius: 4px; margin: 6px 0; span { display: block; height: 100%; background: #247a83; border-radius: 4px; } }
+    .gt_trend_charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; margin: 20px 0;
+        article { border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px; } h3 { font-size: 14px; } }
+    .gt_trend_rows { max-height: 280px; overflow: auto; font-size: 11px;
+        > div { display: grid; grid-template-columns: 80px 1fr 68px; gap: 8px; align-items: center; padding: 5px 0; } }
     @media (max-width: 900px) { padding: 14px; header { flex-wrap: wrap; } h1 { font-size: 23px; } section { padding: 16px; } }
 }
