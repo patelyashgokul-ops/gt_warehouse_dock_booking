@@ -145,6 +145,9 @@ class DockDashboard(models.AbstractModel):
             start_delay = max(0, (b.actual_operation_start - b.planned_start).total_seconds() / 60) if b.actual_operation_start else None
             overrun = max(0, (b.actual_operation_end - b.planned_end).total_seconds() / 60) if operation is not None else None
             result[b.id] = dict(waiting=wait, operation=operation, turnaround=turnaround, planned=planned,
+                invalid_durations=sum(bool(a and z and z < a) for a,z in (
+                    (b.actual_arrival,b.actual_operation_start),(b.actual_operation_start,b.actual_operation_end),
+                    (b.actual_arrival,b.actual_departure),(b.actual_operation_end,b.actual_departure))),
                 paired_planned=planned if operation is not None else None,
                 variance=operation - planned if operation is not None and planned is not None else None,
                 post_waiting=elapsed(b.actual_operation_end, b.actual_departure), arrival_delay=late_delay, start_delay=start_delay,
@@ -154,7 +157,8 @@ class DockDashboard(models.AbstractModel):
 
     def _aggregate(self, bookings, samples):
         result = dict(appointments=len(bookings), rescheduled=len(bookings.filtered('reschedule_count')),
-                      rescheduling_events=sum(bookings.mapped('reschedule_count')))
+                      rescheduling_events=sum(bookings.mapped('reschedule_count')),
+                      invalid_durations=sum(samples[b.id]['invalid_durations'] for b in bookings))
         for name in ('waiting', 'operation', 'turnaround', 'planned', 'paired_planned', 'variance', 'post_waiting',
                      'arrival_delay', 'start_delay', 'overrun'):
             result[name] = stats([samples[b.id][name] for b in bookings])

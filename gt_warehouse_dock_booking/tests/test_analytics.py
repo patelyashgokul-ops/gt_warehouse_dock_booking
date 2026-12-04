@@ -322,3 +322,47 @@ class TestAnalytics(DockCase):
         self.assertEqual(p['waiting']['average'],30)
         self.assertEqual(p['operation']['average'],65)
         self.assertEqual(p['waiting_breach_rate'],100)
+
+    def test_mandatory_waiting_turnaround_attendance_fixture(self):
+        for index in range(40):
+            start=datetime(2027,1,4)+timedelta(hours=index)
+            b=self.booking(start=start,end=start+timedelta(minutes=60))
+            if index >= 38:
+                with patch.object(fields.Datetime,'now',return_value=datetime(2027,1,7)):
+                    b.action_no_show('Verified absence')
+                continue
+            wait=(20,35,10,15)[index%4]
+            arrival=start-timedelta(minutes=wait)
+            self.call(b,'action_register_arrival',arrival)
+            if index < 4:
+                self.call(b,'action_start_operation',start)
+                self.call(b,'action_complete_operation',start+timedelta(minutes=15))
+                self.call(b,'action_register_departure',arrival+timedelta(minutes=(60,90,120,90)[index]))
+        f=self.filters();f['date_to']='2027-01-05'
+        p=self.dashboard(f,cutoff='2027-01-07 00:00:00')['performance']
+        self.assertEqual(p['waiting']['count'],4)
+        self.assertEqual(p['waiting']['total'],80)
+        self.assertEqual(p['waiting']['average'],20)
+        self.assertEqual(p['turnaround']['count'],4)
+        self.assertEqual(p['turnaround']['total'],360)
+        self.assertEqual(p['turnaround']['average'],90)
+        self.assertEqual(p['resolved_attendance'],40)
+        self.assertEqual(p['no_show'],2)
+        self.assertEqual(p['no_show_rate'],5)
+
+    def test_multiple_picking_links_and_events_do_not_multiply_rows(self):
+        t=self.a1.in_type_id
+        b=self.env['gt.dock.booking'].create(dict(company_id=self.company_a.id,warehouse_id=self.a1.id,dock_id=self.both.id,
+            planned_start='2027-01-04 09:00:00',planned_end='2027-01-04 10:00:00',vehicle_registration='MULTI LINKS'))
+        for i in range(3):
+            p=self.env['stock.picking'].create(dict(picking_type_id=t.id,location_id=t.default_location_src_id.id,location_dest_id=t.default_location_dest_id.id))
+            self.env['gt.dock.booking.picking'].create(dict(booking_id=b.id,picking_id=p.id))
+        b.action_confirm()
+        self.call(b,'action_register_arrival','2027-01-04 08:45:00')
+        self.call(b,'action_start_operation','2027-01-04 09:05:00')
+        self.call(b,'action_complete_operation','2027-01-04 10:20:00')
+        self.assertGreaterEqual(len(b.event_ids),5)
+        self.assertEqual(self.dashboard()['performance']['appointments'],1)
+        self.env.flush_all()
+        values=self.as_user(self.env['gt.dock.booking.report'])._read_group([('booking_id','=',b.id)],[],['appointment_count:sum','waiting_minutes:sum'])
+        self.assertEqual(values,[(1,20)])
