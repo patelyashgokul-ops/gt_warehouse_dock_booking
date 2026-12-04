@@ -327,7 +327,7 @@ class TestBooking(DockCase):
         self.link(b, p)
         b.action_confirm()
         p.write({'state':'done'})
-        self.assertTrue(b.picking_issue)
+        self.assertFalse(b.picking_issue)  # Phase 3: normal Inventory completion is not an exception.
         self.wizard(b).action_apply()
         self.assertTrue(b.picking_link_ids)
 
