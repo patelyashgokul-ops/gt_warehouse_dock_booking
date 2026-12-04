@@ -125,9 +125,9 @@ class DockBooking(models.Model):
         self._guard_defaults()
         if self._controlled & vals.keys():
             raise AccessError(_('Use the authorized appointment workflow to change state or audit values.'))
-        if any(b.state == 'cancelled' for b in self):
+        if any(b.state in ('cancelled', 'no_show', 'departed') for b in self):
             raise ValidationError(_('Cancelled appointments are immutable. Create a new appointment.'))
-        if any(b.state == 'confirmed' for b in self) and set(vals) - {'notes'}:
+        if any(b.state != 'draft' for b in self) and set(vals) - {'notes'}:
             raise ValidationError(_('Confirmed appointments must be changed using the rescheduling action.'))
         if 'company_id' in vals and any(b.company_id.id != vals['company_id'] for b in self):
             raise ValidationError(_('Create a new appointment to change its reference company.'))
@@ -231,7 +231,7 @@ class DockBooking(models.Model):
         self.env['gt.dock.door']._lock_warehouses(self.warehouse_id)
         self.invalidate_recordset()
 
-    def _event(self, kind, previous_state=None, old=None, reason=False):
+    def _event(self, kind, previous_state=None, old=None, reason=False, details=None):
         self.ensure_one()
         old = old or (self.dock_id, self.planned_start, self.planned_end)
         vals = dict(booking_id=self.id, company_id=self.company_id.id, event_type=kind,
@@ -242,6 +242,7 @@ class DockBooking(models.Model):
                     reason=reason, booking_reference=self.name, previous_dock_label=old[0].display_name,
                     new_dock_label=self.dock_id.display_name, warehouse_label=self.warehouse_id.display_name,
                     warehouse_timezone=self.env['gt.dock.schedule'].sudo().search([('warehouse_id', '=', self.warehouse_id.id)], limit=1).timezone)
+        vals.update(operational_snapshot=self._operational_snapshot(), details=details or {})
         return self.env['gt.dock.event']._record_event(vals)
 
     def action_confirm(self):

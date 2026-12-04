@@ -67,7 +67,7 @@ class DockBookingPicking(models.Model):
                 raise ValidationError(_('Select a transfer of the correct operation, warehouse and company. Internal transfers are excluded.'))
             if check_state and p.state in ('done', 'cancel'):
                 raise ValidationError(_('Completed or cancelled transfers cannot receive a new appointment reservation.'))
-            if reserving and self.sudo().search_count([('picking_id', '=', p.id), ('booking_id', '!=', b.id), ('booking_id.state', 'in', b._reservation_states())], limit=1):
+            if reserving and self.sudo().search_count([('picking_id', '=', p.id), ('booking_id', '!=', b.id), ('booking_id.state', 'in', b._picking_exclusivity_states())], limit=1):
                 raise ValidationError(_('This transfer is already assigned to another active dock appointment.'))
 
 
