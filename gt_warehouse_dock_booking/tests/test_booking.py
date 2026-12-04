@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from odoo import Command
 from odoo.exceptions import AccessError, ValidationError
-from odoo.tests import tagged
+from odoo.tests import Form, tagged
 from odoo.tools import mute_logger
 from psycopg2 import IntegrityError
 
@@ -42,6 +42,21 @@ class TestBooking(DockCase):
 
     def link(self, b, p):
         return self.env['gt.dock.booking.picking'].create(dict(booking_id=b.id, picking_id=p.id))
+
+    def test_customer_form_creates_server_generated_reference(self):
+        with Form(self.as_user(self.env['gt.dock.booking'], 'scheduler'),
+                  view='gt_warehouse_dock_booking.view_booking_form') as form:
+            form.warehouse_id = self.a1
+            form.dock_id = self.both
+            form.planned_start = datetime(2027, 1, 4, 9)
+            form.planned_end = datetime(2027, 1, 4, 10)
+            form.vehicle_registration = 'FORM CUSTOMER 01'
+        booking = form.record
+        self.assertTrue(booking.name)
+        self.assertEqual(booking.state, 'draft')
+        self.assertEqual(booking.event_ids.mapped('event_type'), ['created'])
+        self.as_user(booking, 'scheduler').action_confirm()
+        self.assertEqual(booking.state, 'confirmed')
 
     def test_draft_reference_vehicle_and_fields(self):
         a = self.booking(driver_name='Driver', driver_phone='+91 123', vehicle_type='Truck', trailer_registration='Trailer', transport_reference='Waybill')
