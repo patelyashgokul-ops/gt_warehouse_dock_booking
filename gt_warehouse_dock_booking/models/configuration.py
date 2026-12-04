@@ -75,6 +75,8 @@ class StockWarehouse(models.Model):
     def write(self, vals):
         if 'gt_dock_revision' in vals:
             raise AccessError(_('The dock resource revision is internal.'))
+        if {'active', 'company_id', 'view_location_id'} & vals.keys():
+            self.check_access('write')
         if 'active' in vals:
             self.check_access('write')
             self.env['gt.dock.door']._lock_warehouses(self)
@@ -93,6 +95,7 @@ class StockLocation(models.Model):
 
     def write(self, vals):
         if {'company_id', 'location_id', 'usage'} & vals.keys():
+            self.check_access('write')
             # Include ancestors: moving an ancestor must not invalidate a mapped dock.
             descendants = self.sudo().with_context(active_test=False).search([('id', 'child_of', self.ids)])
             warehouses = self.env['stock.warehouse'].sudo().with_context(active_test=False).search([
