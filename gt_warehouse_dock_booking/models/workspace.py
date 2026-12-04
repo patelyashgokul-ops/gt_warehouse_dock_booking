@@ -101,6 +101,8 @@ class DockWorkspace(models.TransientModel):
         occupants = Booking.search([('warehouse_id', '=', self.warehouse_id.id), ('dock_id', 'in', docks.ids), ('state', '=', 'in_progress')])
         blocks = self.env['gt.dock.block'].search([('dock_id', 'in', docks.ids),
             ('start_datetime', '<', self.end_datetime), ('end_datetime', '>', self.start_datetime)], limit=1000)
+        current_blocks = self.env['gt.dock.block'].search([('dock_id', 'in', docks.ids),
+            ('start_datetime', '<=', cutoff), ('end_datetime', '>', cutoff)])
         schedule = self.env['gt.dock.schedule'].search([('warehouse_id', '=', self.warehouse_id.id)], limit=1)
         working = bool(schedule and schedule.covers_interval(cutoff, cutoff + timedelta(microseconds=1)))
         # Planned availability is interval validation through the existing service, not occupancy.
@@ -119,17 +121,19 @@ class DockWorkspace(models.TransientModel):
             conditions = []
             if not dock.active: conditions.append(_('Inactive'))
             if not working: conditions.append(_('Outside working hours'))
-            effective = blocks.filtered(lambda block: block.dock_id == dock and block.start_datetime <= cutoff < block.end_datetime)
+            effective = current_blocks.filtered(lambda block: block.dock_id == dock)
             if effective: conditions.append(_('Maintenance blocked'))
-            if b:
+            if b or dock.is_occupied:
                 conditions.append(_('Occupied'))
-                if metrics[b.id]['is_dock_overrun']: conditions.append(_('Overrun: %s min', round(metrics[b.id]['live_overrun_minutes'], 1)))
+                if b and metrics[b.id]['is_dock_overrun']: conditions.append(_('Overrun: %s min', round(metrics[b.id]['live_overrun_minutes'], 1)))
             if not conditions: conditions.append(_('Available physically now'))
             rows.append([dock.code, dock.operation_type, ', '.join(conditions), b.name if b else '—',
                          ', '.join(op for op, ids in available.items() if dock.id in ids) or _('Not reservable in selected interval'),
                          '; '.join('%s → %s UTC' % (x.start_datetime, x.end_datetime) for x in blocks.filtered(lambda x: x.dock_id == dock))])
         content = table(_('Dock conditions now / reservation for selected interval'),
             [_('Dock'), _('Operations'), _('Current conditions'), _('Occupant'), _('Planned compatibility'), _('Maintenance in range')], rows, len(docks) > 100)
+        if len(blocks) == 1000:
+            content += Markup('<p>%s</p>') % _('Maintenance display is limited to 1000 intervals. Narrow the range to review more; current conditions and reservation validation remain authoritative.')
         def booking_rows(records):
             states = dict(Booking._fields['state']._description_selection(self.env))
             def duration(value):

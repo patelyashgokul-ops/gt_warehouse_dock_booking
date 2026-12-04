@@ -408,6 +408,11 @@ class TestPhase4(DockCase):
         with self.at('2027-01-04 10:25:00'): w.action_refresh()
         for value in ('Maintenance blocked', 'Inactive', 'No records found'):
             self.assertIn(value, w.snapshot)
+        # Current conditions must not follow a historical selected date range.
+        w.start_datetime = '2027-01-03 09:00:00'
+        w.end_datetime = '2027-01-03 11:00:00'
+        with self.at('2027-01-04 10:25:00'): w.action_refresh()
+        self.assertIn('Maintenance blocked', w.snapshot)
         w.page = 1
         with self.at('2027-01-04 10:25:00'): w.action_refresh()
         self.assertIn('No records found', w.snapshot)
@@ -422,6 +427,13 @@ class TestPhase4(DockCase):
         w.page = -1
         with self.assertRaises(ValidationError): w.action_refresh()
         self.assertEqual(w.last_refresh, cutoff)
+        occupant = self.started(dock=self.loading, operation_type='loading')
+        self.env['ir.access'].create(dict(name='Workspace hidden occupant',
+            model_id=self.env['ir.model']._get_id('gt.dock.booking'), operation='crud', domain="[('id','!=',%s)]" % occupant.id))
+        hidden_workspace = self.workspace(dock_id=self.loading.id)
+        with self.at('2027-01-04 10:25:00'): hidden_workspace.action_refresh()
+        self.assertIn('Occupied', hidden_workspace.snapshot)
+        self.assertNotIn(occupant.name, hidden_workspace.snapshot)
 
     def test_calendar_kanban_registry_and_direct_write_protection(self):
         b = self.booking()
