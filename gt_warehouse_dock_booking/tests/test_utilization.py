@@ -67,7 +67,11 @@ class TestUtilization(DockCase):
         changed=[dict(dock_id=self.both.id,start='2027-01-04 14:00:00',end='2027-01-04 16:00:00')]
         self.check_capacity(working=[(0,8,18)],occupancy=[(8,18)],revisions=[(-24,{}),(12,{'blocks':changed})],expected=(480,480,100))
     def test_missing_historical_configuration(self): self.check_capacity(revisions=[(25,{})],expected=(0,0,None))
-    def test_partial_historical_coverage(self): self.check_capacity(revisions=[(10,{})],occupancy=[(10,11)],expected=(120,60,None))
+    def test_partial_historical_coverage(self):
+        row=self.check_capacity(revisions=[(10,{})],occupancy=[(9,11)],expected=(120,60,None))
+        self.assertEqual(row['unknown_capacity_occupancy_minutes'],60)
+        self.assertEqual(row['outside_working_minutes'],0)
+        self.assertEqual(row['outside_available_minutes'],0)
     def test_duplicate_occupancy_intervals_union(self): self.check_capacity(occupancy=[(8,10),(9,11),(9,11)],expected=(240,180,75))
     def test_adjacent_occupancy(self): self.check_capacity(occupancy=[(8,10),(10,12)],expected=(240,240,100))
     def test_empty_occupancy_interval(self): self.check_capacity(occupancy=[(9,9)],expected=(240,0,0))

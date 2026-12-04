@@ -248,6 +248,7 @@ class DockDashboard(models.AbstractModel):
             available = subtract(working, blocked)
             actual = merge(actual_by_dock[dock.id])
             actual = intersect(actual, requested)
+            known_actual = intersect(actual, covered)
             booked = planned_by_dock[dock.id]
             occupied = minutes(intersect(actual, available))
             denominator = minutes(available)
@@ -258,9 +259,10 @@ class DockDashboard(models.AbstractModel):
                 configured_minutes=minutes(working), maintenance_minutes=minutes(intersect(working, blocked)),
                 available_minutes=denominator, occupied_minutes=occupied,
                 planned_minutes=minutes(intersect(booked, available)),
-                outside_working_minutes=minutes(subtract(actual, working)),
+                total_actual_minutes=minutes(actual), unknown_capacity_occupancy_minutes=minutes(subtract(actual, covered)),
+                outside_working_minutes=minutes(subtract(known_actual, working)),
                 maintenance_overlap_minutes=minutes(intersect(actual, blocked)),
-                outside_available_minutes=minutes(subtract(actual, available)),
+                outside_available_minutes=minutes(subtract(known_actual, available)),
                 utilization=ratio(occupied, denominator) if complete else None, coverage='verified' if complete else 'incomplete',
                 occupied_now=dock.id in occupied_now))
         return rows
