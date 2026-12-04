@@ -259,6 +259,11 @@ class TestOperations(DockCase):
         self.correction(a, {'actual_operation_end':'2027-01-04 10:19:00'})
         self.correction(a, {'actual_operation_end':'2027-01-04 10:20:00'})
         self.assertEqual(self.metric(a)['operation_duration_minutes'], 70)
+        self.call(b, 'action_complete_operation', '2027-01-04 10:40:00')
+        self.correction(b, dict(actual_arrival='2027-01-04 09:45:00',
+            actual_operation_start='2027-01-04 09:50:00', actual_operation_end='2027-01-04 09:50:00'))
+        # An empty half-open interval must not block a real historical interval.
+        self.correction(a, {'actual_operation_end':'2027-01-04 10:21:00'})
 
     def test_zero_duration_and_utc_overnight_dst(self):
         b = self.arrived(start='2027-01-04 23:00:00', end='2027-01-05 02:00:00')
@@ -362,6 +367,8 @@ class TestOperations(DockCase):
         with self.at('2027-01-04 10:10:00'):
             self.assertIn(b, self.env['gt.dock.booking'].search([('is_dock_overrun','=',True)]))
             self.assertIn(a, self.env['gt.dock.booking'].search([('is_overdue_not_started','=',True)]))
+        self.call(a, 'action_register_arrival', '2027-01-04 10:15:00')
+        self.assertIn(a, self.env['gt.dock.booking'].search([('is_late_arrival','=',True)]))
 
     def test_mixed_batch_atomicity(self):
         a = self.booking()
@@ -549,6 +556,18 @@ class TestOperations(DockCase):
         self.rejected(lambda: wizard.write({'original_snapshot':'forged'}), AccessError)
         for role in ('scheduler','gate_operator','operator','unauthorized'):
             self.rejected(lambda: self.as_user(self.env['gt.dock.operation.wizard'], role).create({'booking_id':b.id,'operation':'no_show'}), AccessError)
+
+    def test_start_revalidates_expired_slot_configuration(self):
+        b = self.arrived()
+        with self.at('2027-01-04 10:05:00'):
+            self.both.write({'active':False})
+            self.rejected(lambda: b.action_start_operation('Manager reason'))
+            self.both.write({'active':True, 'operation_type':'loading'})
+            self.rejected(lambda: b.action_start_operation('Manager reason'))
+            self.both.write({'operation_type':'both'})
+            self.env['gt.dock.block'].create(self.block_values(start='2027-01-04 10:00:00', end='2027-01-04 11:00:00'))
+            self.rejected(lambda: b.action_start_operation('Manager reason'))
+        self.assertEqual(b.state, 'arrived')
 
     @mute_logger('odoo.sql_db')
     def test_database_occupancy_and_chronology_backstops(self):
