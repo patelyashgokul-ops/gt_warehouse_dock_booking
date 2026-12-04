@@ -6,6 +6,7 @@
                 'notifications.',
  'version': '20.0.6.0.0',
  'author': 'Golok Technology',
+ 'live_test_url': 'https://mail.google.com/mail/?view=cm&fs=1&to=patelyash.gokul%40gmail.com&su=Schedule%20Demo%20-%20Warehouse%20Dock%20Booking',
  'support': 'patelyash.gokul@gmail.com',
  'category': 'Supply Chain/Inventory',
  'license': 'OPL-1',
