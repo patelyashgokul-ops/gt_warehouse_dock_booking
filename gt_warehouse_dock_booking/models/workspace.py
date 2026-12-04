@@ -1,0 +1,138 @@
+from datetime import timedelta
+
+from markupsafe import Markup
+from odoo import api, fields, models, _
+from odoo.exceptions import AccessError, ValidationError
+
+from .booking import ROLES
+
+
+class WorkspaceBooking(models.Model):
+    _inherit = 'gt.dock.booking'
+
+    calendar_title = fields.Char(compute='_compute_workspace_labels')
+    display_timezone = fields.Char(compute='_compute_workspace_labels')
+    warehouse_local_interval = fields.Char(compute='_compute_workspace_labels')
+
+    @api.depends('name', 'dock_id.code', 'vehicle_registration', 'operation_type', 'planned_start', 'planned_end', 'warehouse_timezone')
+    @api.depends_context('tz', 'uid')
+    def _compute_workspace_labels(self):
+        import pytz
+        for b in self:
+            b.calendar_title = '%s | %s | %s | %s' % (b.dock_id.code or '—', b.vehicle_registration or '—',
+                dict(b._fields['operation_type']._description_selection(self.env)).get(b.operation_type, ''), b.name)
+            b.display_timezone = self.env.context.get('tz') or self.env.user.tz or 'UTC'
+            tz = pytz.timezone(b.warehouse_timezone or 'UTC')
+            def local(value):
+                return pytz.UTC.localize(value).astimezone(tz).strftime('%Y-%m-%d %H:%M %Z') if value else '—'
+            b.warehouse_local_interval = '%s → %s' % (local(b.planned_start), local(b.planned_end))
+
+
+class DockWorkspace(models.TransientModel):
+    _name = 'gt.dock.workspace'
+    _description = 'Dock Scheduling Workspace'
+
+    company_id = fields.Many2one('res.company', required=True, default=lambda self: self.env.company)
+    warehouse_id = fields.Many2one('stock.warehouse', required=True,
+        default=lambda self: self.env['stock.warehouse'].search([('company_id', '=', self.env.company.id)], limit=1))
+    dock_id = fields.Many2one('gt.dock.door')
+    start_datetime = fields.Datetime(required=True, default=fields.Datetime.now)
+    end_datetime = fields.Datetime(required=True, default=lambda self: fields.Datetime.now() + timedelta(days=1))
+    operation_type = fields.Selection([('loading', 'Loading'), ('unloading', 'Unloading')])
+    booking_type = fields.Selection([('scheduled', 'Scheduled'), ('walk_in', 'Walk-in')])
+    state = fields.Selection(related='booking_filter_id.state', readonly=False)
+    # The selection is shared with the authoritative booking model below in fields_get.
+    booking_filter_id = fields.Many2one('gt.dock.booking', invisible=True)
+    responsible_user_id = fields.Many2one('res.users')
+    carrier_id = fields.Many2one('res.partner')
+    vehicle_registration = fields.Char()
+    exceptions_only = fields.Boolean()
+    page = fields.Integer(default=0, help='Zero-based page; up to 100 records per section.')
+    last_refresh = fields.Datetime(readonly=True)
+    snapshot = fields.Html(readonly=True, sanitize=True)
+
+    def _scope(self):
+        self.ensure_one()
+        self.check_access('read')
+        self.env['gt.dock.booking'].check_access('read')
+        if not self.env.su and not any(self.env.user.has_group(ROLES + 'group_dock_' + r)
+                                     for r in ('scheduler', 'gate_operator', 'operator', 'manager')):
+            raise AccessError(_('You are not authorized to access the dock workspace.'))
+        if self.company_id not in self.env.companies:
+            raise AccessError(_('Select an active authorized company.'))
+        self.warehouse_id.check_access('read')
+        if not self.warehouse_id or self.warehouse_id.company_id != self.company_id:
+            raise ValidationError(_('Select a warehouse in the selected company.'))
+        if self.dock_id:
+            self.dock_id.check_access('read')
+            if self.dock_id.warehouse_id != self.warehouse_id:
+                raise ValidationError(_('The dock must belong to the selected warehouse.'))
+        if not self.start_datetime or not self.end_datetime or not timedelta(0) < self.end_datetime - self.start_datetime <= timedelta(days=31):
+            raise ValidationError(_('Select a positive interval of at most 31 days. Dates use your display timezone.'))
+        if not 0 <= self.page <= 10000:
+            raise ValidationError(_('The page must be between 0 and 10000.'))
+        for record in (self.responsible_user_id, self.carrier_id):
+            if record: record.check_access('read')
+        domain = [('company_id', '=', self.company_id.id), ('warehouse_id', '=', self.warehouse_id.id)]
+        for name in ('dock_id', 'operation_type', 'booking_type', 'responsible_user_id', 'carrier_id', 'state'):
+            if self[name]:
+                domain.append((name, '=', self[name].id if self._fields[name].type == 'many2one' else self[name]))
+        if self.vehicle_registration:
+            domain.append(('vehicle_registration', 'ilike', self.vehicle_registration[:100]))
+        if self.exceptions_only: domain.append(('has_operational_exception', '=', True))
+        return domain
+
+    def action_refresh(self):
+        domain = self._scope()
+        cutoff = fields.Datetime.now()
+        Booking = self.env['gt.dock.booking']
+        docks = self.env['gt.dock.door'].with_context(active_test=False).search([
+            ('warehouse_id', '=', self.warehouse_id.id)] + ([('id', '=', self.dock_id.id)] if self.dock_id else []),
+            offset=self.page * 100, limit=101)
+        planned = Booking.search(domain + [('planned_start', '<', self.end_datetime), ('planned_end', '>', self.start_datetime)],
+                                 order='planned_start,id', offset=self.page * 100, limit=101)
+        waiting = Booking.search(domain + [('state', '=', 'arrived')], order='actual_arrival,id', offset=self.page * 100, limit=101)
+        exceptions = Booking.search(domain + [('state', 'in', ['confirmed', 'arrived', 'in_progress', 'operation_completed']),
+            ('has_operational_exception', '=', True)], order='planned_start,id', offset=self.page * 100, limit=101)
+        occupants = Booking.search([('warehouse_id', '=', self.warehouse_id.id), ('dock_id', 'in', docks.ids), ('state', '=', 'in_progress')])
+        blocks = self.env['gt.dock.block'].search([('dock_id', 'in', docks.ids),
+            ('start_datetime', '<', self.end_datetime), ('end_datetime', '>', self.start_datetime)], limit=1000)
+        schedule = self.env['gt.dock.schedule'].search([('warehouse_id', '=', self.warehouse_id.id)], limit=1)
+        working = bool(schedule and schedule.covers_interval(cutoff, cutoff + timedelta(microseconds=1)))
+        # Planned availability is interval validation through the existing service, not occupancy.
+        available = {operation: set(Booking.find_available_docks(self.warehouse_id.id, operation, self.start_datetime, self.end_datetime))
+                     for operation in ([self.operation_type] if self.operation_type else ['loading', 'unloading'])}
+        metrics = (planned | waiting | exceptions | occupants)._operational_metrics_at(cutoff)
+        by_dock = {b.dock_id.id: b for b in occupants}
+        def table(title, headings, rows, more=False):
+            return Markup('<section class="mb-4"><h3>%s</h3><div class="table-responsive"><table class="table table-sm"><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div><p>%s</p></section>') % (
+                title, Markup('').join(Markup('<th>%s</th>') % h for h in headings),
+                Markup('').join(Markup('<tr>%s</tr>') % Markup('').join(Markup('<td>%s</td>') % (v if v is not None else '—') for v in row) for row in rows),
+                _('More records exist: increase the page.') if more else (_('No records found.') if not rows else ''))
+        rows = []
+        for dock in docks[:100]:
+            b = by_dock.get(dock.id)
+            conditions = []
+            if not dock.active: conditions.append(_('Inactive'))
+            if not working: conditions.append(_('Outside working hours'))
+            effective = blocks.filtered(lambda block: block.dock_id == dock and block.start_datetime <= cutoff < block.end_datetime)
+            if effective: conditions.append(_('Maintenance blocked'))
+            if b:
+                conditions.append(_('Occupied'))
+                if metrics[b.id]['is_dock_overrun']: conditions.append(_('Overrun: %s min', round(metrics[b.id]['live_overrun_minutes'], 1)))
+            if not conditions: conditions.append(_('Available physically now'))
+            rows.append([dock.code, dock.operation_type, ', '.join(conditions), b.name if b else '—',
+                         ', '.join(op for op, ids in available.items() if dock.id in ids) or _('Not reservable in selected interval'),
+                         '; '.join('%s → %s UTC' % (x.start_datetime, x.end_datetime) for x in blocks.filtered(lambda x: x.dock_id == dock))])
+        content = table(_('Dock conditions now / reservation for selected interval'),
+            [_('Dock'), _('Operations'), _('Current conditions'), _('Occupant'), _('Planned compatibility'), _('Maintenance in range')], rows, len(docks) > 100)
+        def booking_rows(records):
+            return [[b.name, b.vehicle_registration, b.dock_id.code, b.state, b.warehouse_local_interval,
+                     metrics[b.id]['live_waiting_minutes'], metrics[b.id]['live_overrun_minutes'], metrics[b.id]['operational_exceptions']] for b in records[:100]]
+        headings = [_('Booking'), _('Vehicle'), _('Dock'), _('Status'), _('Warehouse-local interval'), _('Waiting min'), _('Overrun min'), _('Exceptions')]
+        for title, records in [(_('Planned appointments'), planned), (_('Waiting vehicles — longest first; current, independent of date range'), waiting),
+                               (_('Current operational exceptions'), exceptions)]:
+            content += table(title, headings, booking_rows(records), len(records) > 100)
+        self.write({'last_refresh': cutoff, 'snapshot': content})
+        return dict(type='ir.actions.act_window', name=_('Dock Workspace'), res_model=self._name,
+                    res_id=self.id, view_mode='form', target='current')

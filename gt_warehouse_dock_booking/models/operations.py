@@ -387,8 +387,11 @@ class DockOperations(models.Model):
 
         Refresh/re-read to advance live values. Detection creates no events.
         """
+        return self._operational_metrics_at(fields.Datetime.now())
+
+    def _operational_metrics_at(self, cutoff):
+        """Private fixed-cutoff variant shared by workspace and notification batches."""
         self.check_access('read')
-        cutoff = fields.Datetime.now()
         occupants = self.search([('dock_id', 'in', self.dock_id.ids), ('state', '=', 'in_progress')])
         by_dock = {b.dock_id.id: b.id for b in occupants}
         occupied_docks = {dock.id for (dock,) in self.sudo()._read_group([
