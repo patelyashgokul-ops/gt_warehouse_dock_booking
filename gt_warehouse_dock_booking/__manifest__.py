@@ -11,7 +11,7 @@
     'price': 129.0,
     'currency': 'USD',
     'depends': ['stock', 'mail', 'web'],
-    'data': ['security/dock_security.xml', 'security/ir.model.access.csv',
+    'data': ['security/dock_security.xml', 'security/ir.access.csv',
              'views/dock_views.xml'],
     'demo': ['data/dock_demo.xml'],
     'application': True,

@@ -67,6 +67,11 @@ class StockWarehouse(models.Model):
     def write(self, vals):
         if 'gt_dock_revision' in vals:
             raise AccessError(_('The dock resource revision is internal.'))
+        if 'active' in vals:
+            self.check_access('write')
+            self.env['gt.dock.door']._lock_warehouses(self)
+            if not vals['active'] and self.env['gt.dock.door'].sudo().search_count([('warehouse_id', 'in', self.ids)]):
+                raise ValidationError(_('Archive the active dock doors before archiving their warehouse.'))
         if {'company_id', 'view_location_id'} & vals.keys():
             # Narrow sudo: integrity check only, never returns hidden configuration data.
             for model in ('gt.dock.door', 'gt.dock.schedule'):
