@@ -44,7 +44,10 @@ class DockConfiguration(models.AbstractModel):
             sorted({v['warehouse_id'] for v in vals_list if v.get('warehouse_id')})
         )
         self._lock_warehouses(warehouses)
-        return super().create(vals_list)
+        with self.env.cr.savepoint():
+            records = super().create(vals_list)
+            self.env['gt.dock.booking']._validate_future_configuration(records.warehouse_id)
+            return records
 
     def write(self, vals):
         self._require_manager()
@@ -54,7 +57,10 @@ class DockConfiguration(models.AbstractModel):
         if 'warehouse_id' in vals and any(r.warehouse_id.id != vals['warehouse_id'] for r in self):
             raise ValidationError(_('Configuration warehouse cannot be reassigned; archive and create a new record.'))
         self._lock_warehouses(self.warehouse_id)
-        return super().write(vals)
+        with self.env.cr.savepoint():
+            result = super().write(vals)
+            self.env['gt.dock.booking']._validate_future_configuration(self.warehouse_id)
+            return result
 
     def unlink(self):
         self._require_manager()

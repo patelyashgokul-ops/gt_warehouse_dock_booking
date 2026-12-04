@@ -1,9 +1,9 @@
 {
     'name': 'Warehouse Dock Booking',
-    'summary': 'Warehouse dock configuration, working hours and maintenance control',
-    'description': 'Phase 1: physical dock doors, timezone-aware warehouse schedules, '
-                   'maintenance blocks and company-isolated configuration permissions.',
-    'version': '20.0.1.0.0',
+    'summary': 'Dock appointments, planned capacity, maintenance and transfer linking',
+    'description': 'Warehouse dock configuration and timezone-aware appointment booking, '
+                   'transaction-safe capacity, rescheduling, cancellation and standard transfer links.',
+    'version': '20.0.2.0.0',
     'author': 'Golok Technology',
     'support': 'patelyash.gokul@gmail.com',
     'category': 'Supply Chain/Inventory',
@@ -12,7 +12,7 @@
     'currency': 'USD',
     'depends': ['stock', 'mail', 'web'],
     'data': ['security/dock_security.xml', 'security/ir.access.csv',
-             'views/dock_views.xml'],
+             'data/booking_sequence.xml', 'views/dock_views.xml', 'views/booking_views.xml'],
     'demo': ['data/dock_demo.xml'],
     'application': True,
     'installable': True,

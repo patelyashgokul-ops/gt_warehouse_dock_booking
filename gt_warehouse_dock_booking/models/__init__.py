@@ -2,3 +2,6 @@ from . import configuration
 from . import schedule
 from . import block
 from . import mail_security
+from . import booking
+from . import picking
+from . import booking_wizard
