@@ -15,6 +15,7 @@ from odoo.fields import Domain
 from odoo.tools import email_normalize
 
 from .booking import ROLES
+from .operations import DockOperations
 
 BUSINESS = ('confirmed', 'rescheduled', 'cancelled')
 ALERTS = ('late_arrival', 'excessive_waiting', 'active_overrun', 'no_show_candidate',
@@ -144,7 +145,7 @@ class DockNotification(models.Model):
             recipient_identity=recipient, deduplication_key=key, summary=summary,
             recipient_user_id=user.id if user else False, recipient_partner_id=partner.id if partner else False,
             recipient_email=email_normalize(partner.email) if partner else False,
-            condition_active=channel == 'activity', state='pending' if user or partner else 'skipped',
+            condition_active=channel == 'activity' and kind != 'late_arrival', state='pending' if user or partner else 'skipped',
             last_error=False if user or partner else self.env._('No authorized recipient configured.'))
         if event:
             def local(value):
@@ -238,11 +239,11 @@ class DockNotification(models.Model):
     def _cron_monitor(self):
         self = self.with_context(allowed_company_ids=self.env['res.company'].search([]).ids)
         cutoff = fields.Datetime.now()
-        self.env['gt.dock.door']._lock_warehouses(self.env['gt.dock.schedule'].search([]).warehouse_id)
+        self.env['gt.dock.door']._lock_warehouses(self.env['gt.dock.schedule'].with_context(active_test=False).search([]).warehouse_id)
         # Explicit company contexts; cursor rotates bounded batches rather than starving later records.
         for company in self.env['res.company'].search([]):
             service = self.with_company(company).with_context(allowed_company_ids=[company.id])
-            for s in service.env['gt.dock.schedule'].search([('company_id', '=', company.id)]):
+            for s in service.env['gt.dock.schedule'].with_context(active_test=False).search([('company_id', '=', company.id)]):
                 service.env['gt.dock.door']._lock_warehouses(s.warehouse_id)
                 s.invalidate_recordset()
                 Booking = service.env['gt.dock.booking']
@@ -380,6 +381,7 @@ class NotificationBooking(models.Model):
     _inherit = 'gt.dock.booking'
 
     notification_ids = fields.One2many('gt.dock.notification', 'booking_id', readonly=True)
+    _controlled = DockOperations._controlled | {'notification_ids'}
 
     def _event(self, kind, **kwargs):
         event = super()._event(kind, **kwargs)
