@@ -12,7 +12,7 @@
  'license': 'OPL-1',
  'price': 129.0,
  'currency': 'USD',
- 'images': ['static/description/banner.png'],
+ 'images': ['static/description/paper_cut_warehouse_dock_booking.png'],
  'depends': ['stock', 'mail', 'web'],
  'data': ['security/dock_security.xml',
           'security/ir.access.csv',
