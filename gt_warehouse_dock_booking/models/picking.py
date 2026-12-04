@@ -69,8 +69,15 @@ class StockPicking(models.Model):
     gt_dock_booking_count = fields.Integer(compute='_compute_dock_booking_count', groups=ROLES+'group_dock_scheduler,'+ROLES+'group_dock_gate_operator,'+ROLES+'group_dock_operator')
 
     def _compute_dock_booking_count(self):
+        links = self.env['gt.dock.booking.picking'].search([('picking_id', 'in', self.ids)])
+        bookings = self.env['gt.dock.booking'].search([('id', 'in', links.booking_id.ids)])
+        visible = set(bookings.ids)
+        by_picking = {}
+        for link in links:
+            if link.booking_id.id in visible:
+                by_picking.setdefault(link.picking_id.id, set()).add(link.booking_id.id)
         for p in self:
-            p.gt_dock_booking_count = self.env['gt.dock.booking'].search_count([('picking_link_ids.picking_id', '=', p.id)])
+            p.gt_dock_booking_count = len(by_picking.get(p.id, set()))
 
     def action_view_dock_bookings(self):
         self.ensure_one()
@@ -81,6 +88,11 @@ class StockPicking(models.Model):
         return dict(type='ir.actions.act_window', name=_('Dock Appointments'), res_model=Booking._name, view_mode='list,form', domain=[('id', 'in', bookings.ids)])
 
     def write(self, vals):
+        if 'state' in vals:
+            self.check_access('write')
+            # Completion/cancellation remain legal. Serialize their ordering with
+            # confirmation so an old snapshot cannot reserve an already done transfer.
+            self.env['gt.dock.door']._lock_warehouses(self.picking_type_id.warehouse_id)
         if {'company_id', 'picking_type_id'} & vals.keys():
             self.check_access('write')
             types = self.picking_type_id | self.env['stock.picking.type'].browse(vals.get('picking_type_id', []))

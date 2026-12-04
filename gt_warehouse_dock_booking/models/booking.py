@@ -26,7 +26,7 @@ class DockBooking(models.Model):
     warehouse_timezone = fields.Char(compute='_compute_timezone')
     confirmation_datetime = fields.Datetime(readonly=True, copy=False)
     confirmed_by_id = fields.Many2one('res.users', readonly=True, copy=False)
-    responsible_user_id = fields.Many2one('res.users', default=lambda s: s.env.user, check_company=True)
+    responsible_user_id = fields.Many2one('res.users', string='Appointment Scheduler', default=lambda s: s.env.user, check_company=True)
     vehicle_registration = fields.Char(tracking=True)
     trailer_registration = fields.Char()
     vehicle_type = fields.Char()
@@ -67,18 +67,26 @@ class DockBooking(models.Model):
 
     @api.depends('warehouse_id')
     def _compute_timezone(self):
+        schedules = self.env['gt.dock.schedule'].search([('warehouse_id', 'in', self.warehouse_id.ids)])
+        zones = {s.warehouse_id.id: s.timezone for s in schedules}
         for b in self:
-            b.warehouse_timezone = self.env['gt.dock.schedule'].search([('warehouse_id', '=', b.warehouse_id.id)], limit=1).timezone or False
+            b.warehouse_timezone = zones.get(b.warehouse_id.id, False)
 
     def _compute_counts(self):
+        event_counts = dict(self.env['gt.dock.event']._read_group([('booking_id', 'in', self.ids)], ['booking_id'], ['__count']))
+        links = self.env['gt.dock.booking.picking'].search([('booking_id', 'in', self.ids)])
+        Picking = self.env['stock.picking']
+        visible = Picking.search([('id', 'in', links.picking_id.ids)]) if Picking.has_access('read') else Picking
+        visible_ids = set(visible.ids)
+        terminal_ids = set(visible.filtered(lambda p: p.state in ('done', 'cancel')).ids)
+        by_booking = {}
+        for link in links:
+            by_booking.setdefault(link.booking_id.id, set()).add(link.picking_id.id)
         for b in self:
-            links = b.picking_link_ids
-            pickings = links.picking_id.filtered_domain([]) if self.env['stock.picking'].has_access('read') else self.env['stock.picking']
-            # Search applies stock record restrictions, unlike a prefetched relation.
-            pickings = self.env['stock.picking'].search([('id', 'in', pickings.ids)]) if pickings else pickings
-            b.picking_count = len(pickings)
-            b.picking_issue = any(p.state in ('done', 'cancel') for p in pickings)
-            b.event_count = self.env['gt.dock.event'].search_count([('booking_id', '=', b.id)])
+            ids = by_booking.get(b.id, set())
+            b.picking_count = len(ids & visible_ids)
+            b.picking_issue = bool(ids & terminal_ids)
+            b.event_count = event_counts.get(b, 0)
 
     def _guard_defaults(self):
         if any('default_' + key in self.env.context for key in self._controlled):
@@ -200,6 +208,8 @@ class DockBooking(models.Model):
         exclude.check_access('read')
         if exclude and (exclude.warehouse_id != warehouse or exclude.state != 'confirmed'):
             raise ValidationError(_('Only the current confirmed appointment can be excluded.'))
+        if exclude and exclude.operation_type != operation_type:
+            raise ValidationError(_('The operation must match the current appointment.'))
         available = self.env['gt.dock.door']
         start, end = self.env['gt.dock.schedule']._validated_interval(planned_start, planned_end)
         for dock in available.search([('warehouse_id', '=', warehouse.id), ('company_id', '=', warehouse.company_id.id), ('operation_type', 'in', ['both', operation_type])]):
@@ -227,7 +237,7 @@ class DockBooking(models.Model):
                     new_dock_id=self.dock_id.id, new_planned_start=self.planned_start, new_planned_end=self.planned_end,
                     reason=reason, booking_reference=self.name, previous_dock_label=old[0].display_name,
                     new_dock_label=self.dock_id.display_name, warehouse_label=self.warehouse_id.display_name,
-                    warehouse_timezone=self.warehouse_timezone)
+                    warehouse_timezone=self.env['gt.dock.schedule'].sudo().search([('warehouse_id', '=', self.warehouse_id.id)], limit=1).timezone)
         return self.env['gt.dock.event']._record_event(vals)
 
     def action_confirm(self):

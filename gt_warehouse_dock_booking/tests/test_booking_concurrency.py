@@ -107,6 +107,12 @@ class TestBookingConcurrency(TransactionCase):
                     AND a.planned_start < b.planned_end AND a.planned_end > b.planned_start
                     WHERE a.warehouse_id=%s''',[ids['wh']])
                 self.assertEqual(cr.fetchone()[0],0)
+                cr.execute('''SELECT picking_id FROM gt_dock_booking_picking l JOIN gt_dock_booking b ON l.booking_id=b.id
+                    WHERE b.warehouse_id=%s AND b.state='confirmed' GROUP BY picking_id HAVING count(*) > 1''',[ids['wh']])
+                self.assertEqual(cr.fetchall(),[])
+                env = api.Environment(cr,SUPERUSER_ID,{'allowed_company_ids':[company]})
+                for booking in env['gt.dock.booking'].search([('warehouse_id','=',ids['wh']),('state','=','confirmed')]):
+                    booking._validate_slot(booking.dock_id,booking.planned_start,booking.planned_end)
                 cr.execute('''SELECT count(*) FROM gt_dock_booking b JOIN gt_dock_door d ON b.dock_id=d.id
                     WHERE b.warehouse_id=%s AND b.state='confirmed' AND NOT d.active''',[ids['wh']])
                 self.assertEqual(cr.fetchone()[0],0)

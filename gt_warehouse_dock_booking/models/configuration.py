@@ -147,6 +147,15 @@ class DockDoor(models.Model):
     def write(self, vals):
         if 'code' in vals:
             vals = dict(vals, code=self._normalize_code(vals['code']))
+        if 'location_id' in vals:
+            self._require_manager()
+            self.check_access('write')
+            self._lock_warehouses(self.warehouse_id)
+            changed = self.filtered(lambda d: d.location_id.id != vals['location_id'])
+            if self.env['gt.dock.booking'].sudo().search_count([
+                    ('dock_id', 'in', changed.ids), ('state', 'in', self.env['gt.dock.booking']._reservation_states()),
+                    ('planned_end', '>', fields.Datetime.now())]):
+                raise ValidationError(_('Resolve future confirmed appointments before changing the physical dock mapping.'))
         return super().write(vals)
 
     @api.constrains('company_id', 'warehouse_id', 'location_id', 'active', 'name')

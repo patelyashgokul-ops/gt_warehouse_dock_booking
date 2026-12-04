@@ -21,7 +21,7 @@
       <sheet>
         <div class="oe_button_box" name="button_box"><button type="object" name="action_view_pickings" class="oe_stat_button" icon="fa-truck" groups="stock.group_stock_user"><field name="picking_count" widget="statinfo" string="Transfers"/></button></div>
         <div class="oe_title"><h1><field name="name" placeholder="New Appointment"/></h1></div>
-        <div class="alert alert-warning" invisible="not picking_issue" groups="stock.group_stock_user">A linked transfer has completed or been cancelled. Review its status before further operations.</div>
+        <div role="alert" class="alert alert-warning" invisible="not picking_issue" groups="stock.group_stock_user">A linked transfer has completed or been cancelled. Review its status before further operations.</div>
         <group>
           <group string="Appointment">
             <field name="company_id" groups="base.group_multi_company" readonly="id"/>

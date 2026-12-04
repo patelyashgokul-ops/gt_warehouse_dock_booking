@@ -181,7 +181,7 @@ class TestBooking(DockCase):
     def test_configuration_guards_and_rollback(self):
         self.booking().action_confirm()
         for call in [lambda: self.both.write({'active':False}), lambda: self.both.write({'operation_type':'loading'}),
-                     lambda: self.schedule.write({'active':False}), lambda: self.schedule.write({'timezone':'Asia/Kolkata'}),
+                     lambda: self.schedule.write({'active':False}), lambda: self.schedule.write({'timezone':'America/New_York'}),
                      lambda: self.schedule.line_ids[0].write({'opening_time':10}),
                      lambda: self.env['gt.dock.block'].create(self.block_values(start='2027-01-04 09:30:00'))]:
             self.rejected(call)
@@ -221,7 +221,7 @@ class TestBooking(DockCase):
             self.rejected(w.action_apply)
             self.assertEqual(b.planned_start, datetime(2027, 1, 4, 9))
             self.assertEqual(b.reschedule_count, 0)
-        self.env['gt.dock.block'].create(self.block_values())
+        self.env['gt.dock.block'].create(self.block_values(start='2027-01-04 11:00:00'))
         self.rejected(self.wizard(b, start='2027-01-04 11:00:00', end='2027-01-04 12:00:00').action_apply)
 
     def test_stale_wizard_and_snapshot_tampering(self):
@@ -387,9 +387,9 @@ class TestBooking(DockCase):
     def test_booking_chatter_attachment_isolation(self):
         b = self.booking()
         m = b.message_post(body='Appointment detail')
-        attachment = self.env['ir.attachment'].create(dict(name='dock.txt',type='binary',datas='YWJj',res_model=b._name,res_id=b.id))
+        attachment = self.env['ir.attachment'].create(dict(name='dock.txt',type='binary',raw=b'abc',res_model=b._name,res_id=b.id))
         self.rejected(lambda: self.as_user(m,'unauthorized').read(['body']), AccessError)
-        self.rejected(lambda: self.as_user(attachment,'unauthorized').read(['datas']), AccessError)
+        self.rejected(lambda: self.as_user(attachment,'unauthorized').read(['raw']), AccessError)
         self.rejected(lambda: attachment.write({'public':True}), AccessError)
         self.rejected(lambda: attachment.write({'res_id':0}), AccessError)
         self.rejected(lambda: self.env['ir.attachment'].create(dict(name='event.txt',res_model='gt.dock.event',res_id=b.event_ids.id,public=True)), AccessError)
@@ -441,3 +441,66 @@ class TestBooking(DockCase):
                 b.action_confirm()
         self.assertEqual(b.state,'draft')
         self.assertEqual(len(b.event_ids),1)
+
+    def test_real_inventory_quantities_unchanged_and_standard_completion(self):
+        product = self.env['product.product'].create({'name':'Dock stock integrity product','is_storable':True})
+        p, b = self.picking(), self.booking()
+        move = self.env['stock.move'].create(dict(product_id=product.id,product_uom_qty=5,
+            product_uom=product.uom_id.id,picking_id=p.id,location_id=p.location_id.id,location_dest_id=p.location_dest_id.id))
+        p.action_confirm()
+        self.link(b,p)
+        def snapshot():
+            return (p.state,p.scheduled_date,move.product_uom_qty,move.quantity,
+                self.env['stock.quant'].search([('product_id','=',product.id)]).read(['location_id','quantity','reserved_quantity']))
+        before = snapshot()
+        b.action_confirm()
+        self.wizard(b).action_apply()
+        self.assertEqual(snapshot(),before)
+        move.quantity = 5
+        p.button_validate()
+        self.assertEqual(p.state,'done')
+        self.assertEqual(self.env['stock.quant']._get_available_quantity(product,p.location_dest_id),5)
+        self.assertTrue(b.picking_link_ids)
+        b.action_cancel('Appointment history closed')
+        self.assertEqual(p.state,'done')
+        self.assertEqual(self.env['stock.quant']._get_available_quantity(product,p.location_dest_id),5)
+
+    def test_hidden_booking_conflict_and_counts_use_record_rules(self):
+        a, b = self.booking(), self.booking()
+        a.action_confirm()
+        self.env['ir.access'].create(dict(name='Test booking restriction',model_id=self.env['ir.model']._get_id('gt.dock.booking'),operation='crud',domain="[('id', '!=', %s)]" % a.id))
+        user_b = self.as_user(b,'scheduler')
+        self.assertFalse(user_b.search([('id','=',a.id)]))
+        self.rejected(user_b.action_confirm,ValidationError)
+        self.assertNotIn(a.dock_id.id, user_b.find_available_docks(self.a1.id,'unloading',a.planned_start,a.planned_end))
+
+    def test_manager_cannot_override_capacity_or_schedule(self):
+        self.booking().action_confirm()
+        self.rejected(self.as_user(self.booking(),'manager').action_confirm,ValidationError)
+        self.rejected(self.as_user(self.booking(start='2027-01-04 07:00:00',end='2027-01-04 08:00:00'),'manager').action_confirm,ValidationError)
+
+    def test_walk_in_maintenance_incompatible_and_unauthorized(self):
+        self.env['gt.dock.block'].create(self.block_values())
+        self.rejected(self.booking(booking_type='walk_in',start='2027-01-04 10:00:00',end='2027-01-04 11:00:00').action_confirm)
+        self.rejected(lambda: self.booking(booking_type='walk_in',dock=self.loading))
+        self.rejected(self.as_user(self.booking(booking_type='walk_in'),'gate_operator').action_confirm,AccessError)
+
+    def test_security_defaults_and_relational_commands(self):
+        b = self.booking()
+        p = self.picking()
+        link = self.link(b,p)
+        other = self.booking()
+        self.rejected(lambda: other.write({'picking_link_ids':[Command.link(link.id)]}))
+        self.rejected(lambda: self.env['gt.dock.booking'].with_context(default_confirmed_by_id=self.env.uid).create({'warehouse_id':self.a1.id}),AccessError)
+        b.action_confirm()
+        self.rejected(lambda: b.write({'picking_link_ids':[Command.clear()]}))
+        self.rejected(lambda: self.env['gt.dock.reschedule.wizard'].create({'booking_id':b.id,'current_dock_id':self.loading.id}),AccessError)
+
+    def test_views_and_wizard_acl(self):
+        for name in ('view_booking_list','view_booking_form','view_booking_search','view_reschedule_form','view_cancel_form','view_picking_dock_booking'):
+            self.assertTrue(self.env.ref('gt_warehouse_dock_booking.'+name))
+        b = self.booking()
+        b.action_confirm()
+        for role in ('gate_operator','operator','unauthorized'):
+            for model in ('gt.dock.reschedule.wizard','gt.dock.cancel.wizard'):
+                self.rejected(lambda: self.as_user(self.env[model],role).create({'booking_id':b.id,'reason':'Not authorized'}),AccessError)
