@@ -366,3 +366,39 @@ class TestAnalytics(DockCase):
         self.env.flush_all()
         values=self.as_user(self.env['gt.dock.booking.report'])._read_group([('booking_id','=',b.id)],[],['appointment_count:sum','waiting_minutes:sum'])
         self.assertEqual(values,[(1,20)])
+
+    def test_mandatory_weighted_capacity_fixture_from_workflows(self):
+        self.schedule.line_ids.write({'active':False})
+        self.period(opening=8,closing=18)
+        self.env['gt.dock.block'].create(self.block_values(dock=self.both,start='2027-01-04 16:00:00',end='2027-01-04 18:00:00'))
+        self.env['gt.dock.block'].create(self.block_values(dock=self.loading,start='2027-01-04 12:00:00',end='2027-01-04 18:00:00'))
+        for dock,end in ((self.both,'2027-01-04 14:00:00'),(self.loading,'2027-01-04 10:00:00')):
+            b=self.booking(dock=dock,start='2027-01-04 08:00:00',end=end)
+            self.call(b,'action_register_arrival','2027-01-04 08:00:00')
+            self.call(b,'action_start_operation','2027-01-04 08:00:00')
+            self.call(b,'action_complete_operation',end)
+        f=self.filters();f['dock_ids']=[self.both.id,self.loading.id]
+        d=self.dashboard(f)
+        by_dock={r['id']:r for r in d['docks']}
+        for dock,den,num,pct in ((self.both,480,360,75),(self.loading,240,120,50)):
+            self.assertEqual(by_dock[dock.id]['available_minutes'],den)
+            self.assertEqual(by_dock[dock.id]['occupied_minutes'],num)
+            self.assertEqual(by_dock[dock.id]['utilization'],pct)
+        self.assertEqual(d['capacity']['available_minutes'],720)
+        self.assertEqual(d['capacity']['occupied_minutes'],480)
+        self.assertAlmostEqual(d['capacity']['utilization'],200/3)
+        self.assertEqual(d['warehouses'][0]['capacity'],d['capacity'])
+        self.assertEqual(d['trends'][0]['capacity'],d['capacity'])
+
+    def test_multiple_warehouse_local_date_cohorts(self):
+        schedule=self.env['gt.dock.schedule'].create(dict(company_id=self.company_a.id,warehouse_id=self.a2.id,timezone='Asia/Kolkata'))
+        self.env['gt.dock.schedule.line'].create([dict(schedule_id=schedule.id,weekday=str(i),opening_time=0,closing_time=24) for i in range(7)])
+        dock=self.make_dock('TZ2',warehouse=self.a2)
+        b=self.booking(dock=dock,start='2027-01-03 20:00:00',end='2027-01-03 21:00:00')
+        a=self.booking(start='2027-01-04 01:00:00',end='2027-01-04 02:00:00')
+        f=self.filters();f.update(warehouse_ids=[self.a1.id,self.a2.id],dock_ids=[self.both.id,dock.id])
+        d=self.dashboard(f)
+        self.assertEqual({r['id'] for r in d['details']},{a.id,b.id})
+        self.assertEqual(d['performance']['appointments'],2)
+        self.assertEqual(len(d['periods']),2)
+        self.assertEqual(sum(w['performance']['appointments'] for w in d['warehouses']),2)
