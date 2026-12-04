@@ -416,19 +416,19 @@ class DockDashboard(models.AbstractModel):
             _, _, base, _ = self._scope(filters, cutoff)
             records = self._bounded('gt.dock.booking', base + [('state','=','in_progress'),('operation_type','=',metric.removeprefix('live_'))])
             return dict(type='ir.actions.act_window',name='Active operations — refreshed current truth',res_model='gt.dock.booking',
-                        view_mode='list,form',domain=[('id','in',records.ids)])
+                        view_mode='list,form',views=[(False,'list'),(False,'form')],domain=[('id','in',records.ids)])
         physical_kpis = {'active_docks':'active','occupied_docks':'occupied_now','available_docks':'available_now',
                          'blocked_docks':'blocked_now','outside_working_docks':'outside_working_now'}
         if metric in physical_kpis:
             field = physical_kpis[metric]
             ids = [r['id'] for r in data['docks'] if r[field] and (r['active'] or metric == 'occupied_docks')]
             return dict(type='ir.actions.act_window',name='Physical docks — current refreshed conditions',res_model='gt.dock.door',
-                        view_mode='list,form',domain=[('id','in',ids)],context={'active_test':False})
+                        view_mode='list,form',views=[(False,'list'),(False,'form')],domain=[('id','in',ids)],context={'active_test':False})
         if metric in samples:
             ids = [r['id'] for r in data['details'] if samples[metric](r)]
             if metric == 'rescheduling_events':
                 return dict(type='ir.actions.act_window',name='Rescheduling events for selected appointment cohort',res_model='gt.dock.event',
-                            view_mode='list,form',domain=[('booking_id','in',ids),('event_type','=','rescheduled')])
+                            view_mode='list,form',views=[(False,'list'),(False,'form')],domain=[('booking_id','in',ids),('event_type','=','rescheduled')])
         elif metric == 'exceptions':
             ids = [r['id'] for r in data['exceptions']]
         elif metric in live_kpis:
@@ -436,4 +436,4 @@ class DockDashboard(models.AbstractModel):
         else:
             raise ValidationError('Unsupported KPI drill-down.')
         return dict(type='ir.actions.act_window', name='Contributing appointments — refreshed current truth',
-                    res_model='gt.dock.booking', view_mode='list,form', domain=[('id', 'in', ids)])
+                    res_model='gt.dock.booking', view_mode='list,form', views=[(False,'list'),(False,'form')], domain=[('id', 'in', ids)])

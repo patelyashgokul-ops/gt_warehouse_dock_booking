@@ -419,6 +419,7 @@ class TestAnalytics(DockCase):
             with self.subTest(metric=metric), patch.object(fields.Datetime,'now',return_value=datetime(2027,1,5)):
                 action=self.service().get_drilldown(self.filters(),metric)
                 self.assertEqual(action['type'],'ir.actions.act_window')
+                self.assertEqual(action['views'],[(False,'list'),(False,'form')])
                 self.assertTrue(action['domain'])
 
     def test_report_preserves_state_and_preset_filters(self):

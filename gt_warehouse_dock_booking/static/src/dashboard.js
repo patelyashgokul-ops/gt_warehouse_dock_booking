@@ -20,7 +20,7 @@ export class DockControlCenter extends Component {
                 this.state.options = await this.orm.call("gt.dock.dashboard", "get_filter_options", []);
                 this.state.filters.company_id = String(this.state.options.company_id);
                 await this.refresh();
-            } catch (error) { this.state.error = error.message || "Unable to load reporting options."; }
+            } catch (error) { this.state.error = error.data?.message || error.message || "Unable to load reporting options."; }
         });
     }
 
@@ -57,14 +57,14 @@ export class DockControlCenter extends Component {
             const data = await this.orm.call("gt.dock.dashboard", "get_dashboard", [filters]);
             if (sequence === this.request) { this.state.data = data; this.lastFilters = filters; }
         } catch (error) {
-            if (sequence === this.request) { this.state.error = error.message || "Refresh failed. Please try again."; }
+            if (sequence === this.request) { this.state.error = error.data?.message || error.message || "Refresh failed. Please try again."; }
         } finally { if (sequence === this.request) { this.state.loading = false; } }
     }
 
     fmt(value) { return value === null || value === undefined ? "N/A" : typeof value === "number" ? value.toLocaleString(undefined, {maximumFractionDigits: 2}) : value; }
     async drill(metric) {
         try { await this.action.doAction(await this.orm.call("gt.dock.dashboard", "get_drilldown", [this.lastFilters, metric])); }
-        catch (error) { this.state.error = error.message; }
+        catch (error) { this.state.error = error.data?.message || error.message; }
     }
     async openBooking(id) { await this.action.doAction({type: "ir.actions.act_window", res_model: "gt.dock.booking", res_id: id, views: [[false, "form"]]}); }
     async printReport() {
