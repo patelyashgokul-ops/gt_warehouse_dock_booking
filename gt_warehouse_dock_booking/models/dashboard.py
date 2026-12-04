@@ -202,10 +202,19 @@ class DockDashboard(models.AbstractModel):
 
     def _capacity(self, docks, ranges, occupancy, planned, revisions, cutoff):
         rows = []
+        actual_by_dock, planned_by_dock, history_by_warehouse = defaultdict(list), defaultdict(list), defaultdict(list)
+        for b in occupancy:
+            actual_by_dock[b.dock_id.id].append((b.actual_operation_start, b.actual_operation_end or cutoff))
+        for b in planned:
+            if b.state not in ('cancelled', 'no_show', 'draft'):
+                planned_by_dock[b.dock_id.id].append((b.planned_start, b.planned_end))
+        for revision in revisions.sorted('effective_at'):
+            history_by_warehouse[revision.warehouse_id.id].append(revision)
+        occupied_now = set(occupancy.filtered(lambda b: b.state == 'in_progress').dock_id.ids)
         for dock in docks:
             period = ranges[dock.warehouse_id.id]
             requested = [(period['start'], min(period['end'], cutoff))]
-            history = revisions.filtered(lambda r: r.warehouse_id == dock.warehouse_id).sorted('effective_at')
+            history = history_by_warehouse[dock.warehouse_id.id]
             working, blocked, covered = [], [], []
             for index, revision in enumerate(history):
                 cfg = revision.configuration
@@ -225,9 +234,9 @@ class DockDashboard(models.AbstractModel):
                         if block['dock_id'] == dock.id:
                             blocked.extend(intersect([(fields.Datetime.to_datetime(block['start']), fields.Datetime.to_datetime(block['end']))], [(left, right)]))
             available = subtract(working, blocked)
-            actual = merge([(b.actual_operation_start, b.actual_operation_end or cutoff) for b in occupancy if b.dock_id == dock])
+            actual = merge(actual_by_dock[dock.id])
             actual = intersect(actual, requested)
-            booked = [(b.planned_start, b.planned_end) for b in planned if b.dock_id == dock and b.state not in ('cancelled', 'no_show', 'draft')]
+            booked = planned_by_dock[dock.id]
             occupied = minutes(intersect(actual, available))
             denominator = minutes(available)
             # Coverage uses current attribution boundaries, plus effective windows above.
@@ -241,7 +250,7 @@ class DockDashboard(models.AbstractModel):
                 maintenance_overlap_minutes=minutes(intersect(actual, blocked)),
                 outside_available_minutes=minutes(subtract(actual, available)),
                 utilization=ratio(occupied, denominator) if complete else None, coverage='verified' if complete else 'incomplete',
-                occupied_now=any(b.state == 'in_progress' and b.dock_id == dock for b in occupancy)))
+                occupied_now=dock.id in occupied_now))
         return rows
 
     def _weighted(self, rows):
