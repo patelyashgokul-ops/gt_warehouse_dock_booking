@@ -131,8 +131,11 @@ class DockWorkspace(models.TransientModel):
         content = table(_('Dock conditions now / reservation for selected interval'),
             [_('Dock'), _('Operations'), _('Current conditions'), _('Occupant'), _('Planned compatibility'), _('Maintenance in range')], rows, len(docks) > 100)
         def booking_rows(records):
-            return [[b.name, b.vehicle_registration, b.dock_id.code, b.state, b.warehouse_local_interval,
-                     metrics[b.id]['live_waiting_minutes'], metrics[b.id]['live_overrun_minutes'], metrics[b.id]['operational_exceptions']] for b in records[:100]]
+            states = dict(Booking._fields['state']._description_selection(self.env))
+            def duration(value):
+                return round(value, 1) if value is not None else None
+            return [[b.name, b.vehicle_registration, b.dock_id.code, states[b.state], b.warehouse_local_interval,
+                     duration(metrics[b.id]['live_waiting_minutes']), duration(metrics[b.id]['live_overrun_minutes']), metrics[b.id]['operational_exceptions']] for b in records[:100]]
         headings = [_('Booking'), _('Vehicle'), _('Dock'), _('Status'), _('Warehouse-local interval'), _('Waiting min'), _('Overrun min'), _('Exceptions')]
         for title, records in [(_('Planned appointments'), planned), (_('Waiting vehicles — longest first; current, independent of date range'), waiting),
                                (_('Current operational exceptions'), exceptions)]:
