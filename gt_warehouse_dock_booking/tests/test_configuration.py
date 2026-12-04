@@ -182,6 +182,7 @@ class TestConfiguration(DockCase):
         for record in (self.loading, self.schedule, line, block):
             self.assert_access_denied(lambda: self.as_user(record).unlink())
         self.assert_access_denied(lambda: self.a1.write({'gt_dock_revision': 0}))
+        self.assert_access_denied(lambda: self.env['stock.warehouse'].with_context(default_gt_dock_revision=99).create({'name': 'Internal bypass', 'code': 'BYPAS'}))
         self.assert_access_denied(lambda: self.as_user(self.a1).write({'gt_dock_revision': 0}))
         self.assert_access_denied(lambda: self.as_user(self.env['stock.warehouse']).create({'name': 'Bad', 'code': 'BAD', 'gt_dock_revision': 1}))
 

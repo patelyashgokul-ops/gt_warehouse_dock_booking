@@ -68,7 +68,7 @@ class StockWarehouse(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        if any('gt_dock_revision' in vals for vals in vals_list):
+        if 'default_gt_dock_revision' in self.env.context or any('gt_dock_revision' in vals for vals in vals_list):
             raise AccessError(_('The dock resource revision is internal.'))
         return super().create(vals_list)
 
