@@ -1,0 +1,35 @@
+<odoo>
+  <record id="paperformat_dock_report" model="report.paperformat"><field name="name">Dock Operational Landscape</field><field name="format">A4</field><field name="orientation">Landscape</field><field name="margin_top">15</field><field name="margin_bottom">15</field><field name="margin_left">10</field><field name="margin_right">10</field></record>
+  <record id="action_operational_report" model="ir.actions.report"><field name="name">Warehouse Dock Operational Report</field><field name="model">gt.dock.report.wizard</field><field name="report_type">qweb-pdf</field><field name="report_name">gt_warehouse_dock_booking.operational_report</field><field name="report_file">gt_warehouse_dock_booking.operational_report</field><field name="paperformat_id" ref="paperformat_dock_report"/><field name="group_ids" eval="[(4,ref('group_dock_manager'))]"/></record>
+  <template id="operational_report"><t t-call="web.html_container"><t t-foreach="docs" t-as="o"><t t-call="web.external_layout">
+    <div class="page" style="font-size:11px">
+      <h2>Warehouse Dock Operational Report</h2><h4 t-out="report['company']"/>
+      <p>Reporting cutoff (UTC): <span t-out="report['cutoff']"/> · Details use UTC timestamps.</p>
+      <p t-out="report['timezone_policy']"/><p>Applied filters: <span t-out="report['filters']"/></p>
+      <p t-foreach="report['periods']" t-as="p"><b t-out="p['warehouse']"/>: <span t-out="p['date_from']"/> through <span t-out="p['date_to']"/> (<span t-out="p['timezone']"/>)</p>
+      <p t-out="report['coverage_warning']"/>
+      <t t-set="k" t-value="report['performance']"/>
+      <h3>Appointment performance — current approved planned-start cohort</h3>
+      <p>Appointments: <b t-out="k['appointments']"/> · Loading: <b t-out="k['loading']"/> · Unloading: <b t-out="k['unloading']"/> · Completed: <b t-out="k['operations_completed']"/> · Departed: <b t-out="k['vehicles_departed']"/> · Cancelled: <b t-out="k['cancelled']"/> · Closed no-shows: <b t-out="k['no_show']"/></p>
+      <t t-if="o.report_type in ('timing','all')">
+        <h3>Finalized waiting and turnaround</h3>
+        <table class="table table-sm"><thead><tr><th>Metric</th><th>Samples</th><th>Total min</th><th>Average min</th><th>Minimum min</th><th>Maximum min</th></tr></thead><tbody><tr t-foreach="['waiting','operation','turnaround','post_waiting','start_delay','variance','overrun']" t-as="metric"><td t-out="metric.replace('_',' ').title()"/><td t-out="k[metric]['count']"/><td t-out="fmt(k[metric]['total'])"/><td t-out="fmt(k[metric]['average'])"/><td t-out="fmt(k[metric]['minimum'])"/><td t-out="fmt(k[metric]['maximum'])"/></tr></tbody></table>
+        <p>Waiting = operation start − arrival; operation = end − start; turnaround = departure − arrival. Missing or unfinished pairs excluded. Waiting breaches: <span t-out="k['waiting_breach_count']"/> / <span t-out="k['waiting_breach_samples']"/>; late arrival: <span t-out="k['late_count']"/> / <span t-out="k['late_samples']"/>; no-show: <span t-out="k['no_show']"/> / <span t-out="k['resolved_attendance']"/>; overrun: <span t-out="k['overrun_breaches']['count']"/> / <span t-out="k['operation']['count']"/>. Missing frozen policy records: <span t-out="k['missing_policy']"/>.</p>
+      </t>
+      <t t-if="o.report_type in ('utilization','all')"><h3 t-out="report['capacity_label']"/>
+        <p>Coverage: <span t-out="report['capacity']['coverage']"/> · Weighted utilization: <b t-out="fmt(report['capacity']['utilization'])"/> %</p>
+        <table class="table table-sm"><thead><tr><th>Warehouse / Dock</th><th>Working min</th><th>Unavailable min</th><th>Net min</th><th>Occupied min</th><th>%</th><th>Outside available min</th><th>Coverage</th></tr></thead><tbody><tr t-foreach="report['docks']" t-as="d"><td><span t-out="d['warehouse']"/> / <span t-out="d['dock']"/></td><td t-out="fmt(d['configured_minutes'])"/><td t-out="fmt(d['maintenance_minutes'])"/><td t-out="fmt(d['available_minutes'])"/><td t-out="fmt(d['occupied_minutes'])"/><td t-out="fmt(d['utilization'])"/><td t-out="fmt(d['outside_available_minutes'])"/><td t-out="d['coverage']"/></tr></tbody></table>
+        <p>Utilization = sum occupied working minutes / sum net available working minutes × 100. N/A means zero denominator or incomplete historical configuration. Future capacity is excluded.</p>
+        <p t-foreach="report['warehouses']" t-as="w"><b t-out="w['name']"/> — weighted utilization <span t-out="fmt(w['capacity']['utilization'])"/>%, available <span t-out="fmt(w['capacity']['available_minutes'])"/> min, occupied <span t-out="fmt(w['capacity']['occupied_minutes'])"/> min.</p>
+      </t>
+      <t t-if="o.include_detail and o.report_type in ('operations','timing','all')"><h3>Appointment details</h3>
+        <t t-foreach="report['details']" t-as="d"><div style="page-break-inside:avoid;border-bottom:1px solid #ccc;padding:6px 0"><b t-out="d['booking']"/> · <span t-out="d['vehicle']"/> · <span t-out="d['carrier']"/> · <span t-out="d['warehouse']"/> / <span t-out="d['dock']"/> · <span t-out="d['operation_type']"/> · <span t-out="d['state']"/>
+          <p>Planned: <span t-out="d['planned_start']"/> → <span t-out="d['planned_end']"/> UTC</p>
+          <p>Arrival: <span t-out="d['actual_arrival'] or 'N/A'"/> · Start: <span t-out="d['actual_operation_start'] or 'N/A'"/> · End: <span t-out="d['actual_operation_end'] or 'N/A'"/> · Departure: <span t-out="d['actual_departure'] or 'N/A'"/></p>
+          <p>Waiting: <span t-out="fmt(d['waiting'])"/> min · Operation: <span t-out="fmt(d['operation'])"/> min · Turnaround: <span t-out="fmt(d['turnaround'])"/> min · Overrun: <span t-out="fmt(d['overrun'])"/> min</p>
+        </div></t><p t-if="not report['details']">No confirmed-history appointments match this period.</p>
+      </t>
+      <h3>Warehouse and carrier performance</h3><table class="table table-sm"><thead><tr><th>Group</th><th>Appointments</th><th>Waiting average / samples</th><th>Turnaround average / samples</th><th>Late %</th><th>No-show %</th><th>Overrun %</th></tr></thead><tbody><tr t-foreach="report['warehouses'] + report['carriers']" t-as="g"><td t-out="g['name']"/><td t-out="g['performance']['appointments']"/><td><span t-out="fmt(g['performance']['waiting']['average'])"/> / <span t-out="g['performance']['waiting']['count']"/></td><td><span t-out="fmt(g['performance']['turnaround']['average'])"/> / <span t-out="g['performance']['turnaround']['count']"/></td><td t-out="fmt(g['performance']['late_rate'])"/><td t-out="fmt(g['performance']['no_show_rate'])"/><td t-out="fmt(g['performance']['overrun_rate'])"/></tr></tbody></table>
+    </div>
+  </t></t></t></template>
+</odoo>
