@@ -49,6 +49,8 @@ class DockBooking(models.Model):
 
     _reference_unique = models.Constraint('UNIQUE(company_id, name)', 'Appointment reference must be unique in its company.')
     _interval_positive = models.Constraint('CHECK(planned_end IS NULL OR planned_start IS NULL OR planned_end > planned_start)', 'Appointment end must be after start.')
+    _capacity_index = models.Index('(dock_id, state, planned_start, planned_end)')
+    _warehouse_future_index = models.Index('(warehouse_id, state, planned_end)')
     _controlled = frozenset({'name', 'state', 'confirmation_datetime', 'confirmed_by_id', 'cancellation_reason', 'cancelled_by_id', 'cancellation_datetime', 'reschedule_count', 'event_ids'})
 
     def _notify_get_recipients(self, message, **kwargs):
@@ -166,7 +168,7 @@ class DockBooking(models.Model):
 
     @api.model
     def _conflicts(self, dock, start, end, exclude_ids=()):
-        return self.sudo().search_count([('id', 'not in', list(exclude_ids)), ('dock_id', '=', dock.id), ('state', 'in', self._reservation_states()), ('planned_start', '<', end), ('planned_end', '>', start)], limit=1)
+        return self.sudo().search_count([('id', 'not in', [i for i in exclude_ids if isinstance(i, int)]), ('dock_id', '=', dock.id), ('state', 'in', self._reservation_states()), ('planned_start', '<', end), ('planned_end', '>', start)], limit=1)
 
     def _validate_slot(self, dock, start, end):
         self.ensure_one()

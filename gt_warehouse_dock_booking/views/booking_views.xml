@@ -1,0 +1,75 @@
+<odoo>
+  <record id="view_booking_list" model="ir.ui.view">
+    <field name="name">gt.dock.booking.list</field><field name="model">gt.dock.booking</field>
+    <field name="arch" type="xml"><list decoration-muted="state == 'cancelled'" decoration-info="state == 'draft'">
+      <field name="name"/><field name="warehouse_id"/><field name="dock_id"/><field name="operation_type"/><field name="booking_type"/>
+      <field name="vehicle_registration"/><field name="carrier_id" optional="hide"/>
+      <field name="planned_start"/><field name="planned_end"/><field name="planned_duration_minutes"/>
+      <field name="warehouse_timezone" optional="hide"/><field name="responsible_user_id" optional="show"/>
+      <field name="company_id" groups="base.group_multi_company"/><field name="state" widget="badge"/>
+    </list></field>
+  </record>
+  <record id="view_booking_form" model="ir.ui.view">
+    <field name="name">gt.dock.booking.form</field><field name="model">gt.dock.booking</field>
+    <field name="arch" type="xml"><form>
+      <header>
+        <button name="action_confirm" type="object" string="Confirm" class="btn-primary" invisible="state != 'draft'" groups="gt_warehouse_dock_booking.group_dock_scheduler"/>
+        <button name="action_reschedule_wizard" type="object" string="Reschedule" invisible="state != 'confirmed'" groups="gt_warehouse_dock_booking.group_dock_scheduler"/>
+        <button name="action_cancel_wizard" type="object" string="Cancel Appointment" invisible="state == 'cancelled'" groups="gt_warehouse_dock_booking.group_dock_scheduler"/>
+        <field name="state" widget="statusbar" statusbar_visible="draft,confirmed,cancelled"/>
+      </header>
+      <sheet>
+        <div class="oe_button_box" name="button_box"><button type="object" name="action_view_pickings" class="oe_stat_button" icon="fa-truck" groups="stock.group_stock_user"><field name="picking_count" widget="statinfo" string="Transfers"/></button></div>
+        <div class="oe_title"><h1><field name="name" placeholder="New Appointment"/></h1></div>
+        <div class="alert alert-warning" invisible="not picking_issue" groups="stock.group_stock_user">A linked transfer has completed or been cancelled. Review its status before further operations.</div>
+        <group>
+          <group string="Appointment">
+            <field name="company_id" groups="base.group_multi_company" readonly="id"/>
+            <field name="warehouse_id" readonly="state != 'draft'" domain="[('company_id', '=', company_id)]"/>
+            <field name="dock_id" readonly="state != 'draft'" domain="[('warehouse_id', '=', warehouse_id), ('company_id', '=', company_id), ('operation_type', 'in', ['both', operation_type])]"/>
+            <field name="operation_type" readonly="state != 'draft'"/><field name="booking_type" readonly="state != 'draft'"/>
+            <field name="responsible_user_id" readonly="state != 'draft'"/>
+          </group>
+          <group string="Planned Schedule">
+            <field name="planned_start" readonly="state != 'draft'"/><field name="planned_end" readonly="state != 'draft'"/>
+            <field name="planned_duration_minutes"/><field name="warehouse_timezone"/>
+            <div class="text-muted" colspan="2">Dates display in your user timezone. Working hours follow the warehouse timezone shown above. Availability is validated when confirming.</div>
+            <field name="confirmation_datetime" invisible="not confirmation_datetime"/><field name="confirmed_by_id" invisible="not confirmed_by_id"/>
+          </group>
+        </group>
+        <notebook>
+          <page string="Vehicle and References"><group><group>
+            <field name="vehicle_registration" readonly="state != 'draft'"/><field name="trailer_registration" readonly="state != 'draft'"/>
+            <field name="vehicle_type" readonly="state != 'draft'"/><field name="driver_name" readonly="state != 'draft'"/><field name="driver_phone" readonly="state != 'draft'"/>
+          </group><group><field name="carrier_id" readonly="state != 'draft'"/><field name="partner_id" readonly="state != 'draft'"/><field name="transport_reference" readonly="state != 'draft'"/><field name="external_reference" readonly="state != 'draft'"/></group></group></page>
+          <page string="Transfers" groups="stock.group_stock_user"><field name="picking_link_ids" readonly="state != 'draft'"><list editable="bottom"><field name="picking_id" options="{'no_create': True}"/><field name="picking_reference" readonly="1"/></list></field></page>
+          <page string="History"><group><field name="reschedule_count"/><field name="event_count"/></group>
+            <field name="event_ids"><list create="0" edit="0" delete="0"><field name="event_datetime"/><field name="event_type"/><field name="performed_by_id"/><field name="previous_dock_label"/><field name="new_dock_label"/><field name="previous_planned_start"/><field name="previous_planned_end"/><field name="new_planned_start"/><field name="new_planned_end"/><field name="warehouse_timezone"/><field name="reason"/></list></field>
+          </page>
+          <page string="Cancellation" invisible="state != 'cancelled'"><group><field name="cancellation_reason"/><field name="cancelled_by_id"/><field name="cancellation_datetime"/></group></page>
+          <page string="Notes"><field name="notes" readonly="state == 'cancelled'"/></page>
+        </notebook>
+      </sheet><chatter/>
+    </form></field>
+  </record>
+  <record id="view_booking_search" model="ir.ui.view"><field name="name">gt.dock.booking.search</field><field name="model">gt.dock.booking</field><field name="arch" type="xml"><search>
+    <field name="name"/><field name="warehouse_id"/><field name="dock_id"/><field name="vehicle_registration"/><field name="carrier_id"/><field name="partner_id"/><field name="external_reference"/>
+    <filter name="draft" string="Draft" domain="[('state','=','draft')]"/><filter name="confirmed" string="Confirmed" domain="[('state','=','confirmed')]"/><filter name="cancelled" string="Cancelled" domain="[('state','=','cancelled')]"/><filter name="walk_in" string="Walk-in" domain="[('booking_type','=','walk_in')]"/>
+    <separator/><filter name="planned_date" string="Planned Start" date="planned_start"/>
+    <group><filter name="warehouse" string="Warehouse" context="{'group_by':'warehouse_id'}"/><filter name="dock" string="Dock" context="{'group_by':'dock_id'}"/><filter name="operation" string="Operation" context="{'group_by':'operation_type'}"/><filter name="carrier" string="Carrier" context="{'group_by':'carrier_id'}"/><filter name="state" string="Status" context="{'group_by':'state'}"/><filter name="responsible" string="Responsible" context="{'group_by':'responsible_user_id'}"/><filter name="company" string="Company" context="{'group_by':'company_id'}" groups="base.group_multi_company"/></group>
+  </search></field></record>
+  <record id="view_reschedule_form" model="ir.ui.view"><field name="name">gt.dock.reschedule.wizard.form</field><field name="model">gt.dock.reschedule.wizard</field><field name="arch" type="xml"><form string="Reschedule Appointment"><group><field name="booking_id"/><field name="warehouse_id" invisible="1"/><field name="current_dock_id"/><field name="current_planned_start"/><field name="current_planned_end"/><field name="new_dock_id" domain="[('warehouse_id', '=', warehouse_id)]"/><field name="new_planned_start"/><field name="new_planned_end"/><field name="reason"/></group><footer><button name="action_apply" type="object" string="Reschedule" class="btn-primary"/><button special="cancel" string="Discard"/></footer></form></field></record>
+  <record id="view_cancel_form" model="ir.ui.view"><field name="name">gt.dock.cancel.wizard.form</field><field name="model">gt.dock.cancel.wizard</field><field name="arch" type="xml"><form string="Cancel Appointment"><group><field name="booking_id"/><field name="reason"/></group><footer><button name="action_apply" type="object" string="Cancel Appointment" class="btn-primary"/><button special="cancel" string="Discard"/></footer></form></field></record>
+  <record id="view_picking_dock_booking" model="ir.ui.view"><field name="name">stock.picking.dock.booking</field><field name="model">stock.picking</field><field name="inherit_id" ref="stock.view_picking_form"/><field name="arch" type="xml"><xpath expr="//div[@name='button_box']" position="inside"><button name="action_view_dock_bookings" type="object" class="oe_stat_button" icon="fa-calendar" groups="gt_warehouse_dock_booking.group_dock_scheduler,gt_warehouse_dock_booking.group_dock_gate_operator,gt_warehouse_dock_booking.group_dock_operator"><field name="gt_dock_booking_count" widget="statinfo" string="Dock Appointments"/></button></xpath></field></record>
+  <record id="action_dock_booking" model="ir.actions.act_window"><field name="name">All Bookings</field><field name="res_model">gt.dock.booking</field><field name="view_mode">list,form</field></record>
+  <record id="action_dock_booking_draft" model="ir.actions.act_window"><field name="name">Draft Bookings</field><field name="res_model">gt.dock.booking</field><field name="view_mode">list,form</field><field name="domain">[('state','=','draft')]</field></record>
+  <record id="action_dock_booking_confirmed" model="ir.actions.act_window"><field name="name">Confirmed Bookings</field><field name="res_model">gt.dock.booking</field><field name="view_mode">list,form</field><field name="domain">[('state','=','confirmed')]</field></record>
+  <record id="action_dock_booking_walk_in" model="ir.actions.act_window"><field name="name">Walk-in Bookings</field><field name="res_model">gt.dock.booking</field><field name="view_mode">list,form</field><field name="domain">[('booking_type','=','walk_in')]</field><field name="context">{'default_booking_type':'walk_in'}</field></record>
+  <record id="action_dock_booking_cancelled" model="ir.actions.act_window"><field name="name">Cancelled Bookings</field><field name="res_model">gt.dock.booking</field><field name="view_mode">list,form</field><field name="domain">[('state','=','cancelled')]</field></record>
+  <menuitem id="menu_dock_operations" name="Operations" parent="menu_dock_root" sequence="0"/>
+  <menuitem id="menu_dock_booking" parent="menu_dock_operations" action="action_dock_booking" sequence="0"/>
+  <menuitem id="menu_dock_booking_draft" parent="menu_dock_operations" action="action_dock_booking_draft" sequence="10"/>
+  <menuitem id="menu_dock_booking_confirmed" parent="menu_dock_operations" action="action_dock_booking_confirmed" sequence="20"/>
+  <menuitem id="menu_dock_booking_walk_in" parent="menu_dock_operations" action="action_dock_booking_walk_in" sequence="30"/>
+  <menuitem id="menu_dock_booking_cancelled" parent="menu_dock_operations" action="action_dock_booking_cancelled" sequence="40"/>
+</odoo>
