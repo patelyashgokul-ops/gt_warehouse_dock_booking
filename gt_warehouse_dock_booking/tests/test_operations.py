@@ -333,7 +333,7 @@ class TestOperations(DockCase):
             self.rejected(lambda: self.env['gt.dock.block'].create(self.block_values(start='2027-01-04 10:00:00', end='2027-01-04 12:00:00')))
         block = self.env['gt.dock.block'].create(self.block_values(start='2027-01-04 11:00:00', end='2027-01-04 12:00:00'))
         m = self.metric(b, '2027-01-04 11:01:00')
-        self.assertIn('effective_maintenance_conflict', m['operational_exceptions'])
+        self.assertIn('effective_maintenance_conflict', m['exception_codes'])
         self.assertEqual(b.state, 'in_progress')
         self.call(b, 'action_complete_operation', '2027-01-04 11:10:00')
         c = self.booking(start='2027-01-04 12:00:00', end='2027-01-04 13:00:00')

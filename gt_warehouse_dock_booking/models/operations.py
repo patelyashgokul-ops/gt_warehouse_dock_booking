@@ -426,6 +426,17 @@ class DockOperations(models.Model):
             if b.state == 'operation_completed': exceptions.append('awaiting_departure')
             if set(b.picking_link_ids.picking_id.ids) & cancelled: exceptions.append('cancelled_linked_transfer')
             exceptions.extend(b.start_exception_codes or [])
+            labels = {
+                'late_arrival': _('Late vehicle arrival'), 'delayed_start': _('Operation started after planned start'),
+                'vehicle_waiting': _('Vehicle waiting for operation'), 'excessive_waiting': _('Waiting threshold reached'),
+                'no_show_candidate': _('No-show review due'), 'active_overrun': _('Physical dock operation overrun'),
+                'completed_overrun': _('Completed operation exceeded planned end'), 'planned_slot_expired': _('Planned slot expired before operation start'),
+                'effective_maintenance_conflict': _('Occupied dock now intersects effective maintenance'),
+                'awaiting_departure': _('Operation completed; vehicle awaiting departure'),
+                'cancelled_linked_transfer': _('Cancelled linked transfer requires review'),
+                'outside_working_hours': _('Manager authorized start outside working hours'),
+                'another_planned_slot': _('Manager authorized start during another planned slot'),
+            }
             result[b.id] = dict(cutoff=fields.Datetime.to_string(cutoff), waiting_minutes=waiting,
                 operation_duration_minutes=minutes(start, end), turnaround_minutes=minutes(arrival, departure),
                 arrival_delay_minutes=minutes(b.planned_start, arrival), start_delay_minutes=minutes(b.planned_start, start),
@@ -436,7 +447,8 @@ class DockOperations(models.Model):
                 waiting_threshold_breached=waiting is not None and waiting >= policy['effective_waiting_threshold'],
                 is_dock_overrun=bool(live_overrun), is_no_show_candidate=no_show,
                 is_overdue_not_started=overdue, has_operational_exception=bool(exceptions),
-                operational_exceptions=', '.join(exceptions), dock_occupied=b.dock_id.id in by_dock,
+                operational_exceptions='; '.join(labels[code] for code in exceptions), exception_codes=exceptions,
+                dock_occupied=b.dock_id.id in by_dock,
                 occupying_booking_id=by_dock.get(b.dock_id.id, False),
                 exception_identities=[f'{b.id}:{code}:1' for code in exceptions])
         return result
