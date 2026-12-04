@@ -36,3 +36,7 @@ access_dock_workspace_scheduler,dock workspace scheduler,gt.dock.workspace,group
 access_dock_workspace_gate_operator,dock workspace gate_operator,gt.dock.workspace,group_dock_gate_operator,crud,
 access_dock_workspace_operator,dock workspace operator,gt.dock.workspace,group_dock_operator,crud,
 access_dock_workspace_manager,dock workspace manager,gt.dock.workspace,group_dock_manager,crud,
+
+access_dock_capacity_revision_manager,Dock capacity.revision manager,gt.dock.capacity.revision,group_dock_manager,r,
+access_dock_booking_report_manager,Dock booking.report manager,gt.dock.booking.report,group_dock_manager,r,
+access_dock_report_wizard_manager,Dock report.wizard manager,gt.dock.report.wizard,group_dock_manager,cru,

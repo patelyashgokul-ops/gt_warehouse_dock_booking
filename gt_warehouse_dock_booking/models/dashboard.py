@@ -352,6 +352,8 @@ class DockDashboard(models.AbstractModel):
 
     @api.model
     def get_drilldown(self, filters, metric):
+        if not isinstance(metric, str):
+            raise ValidationError('Invalid KPI identifier.')
         data = self.get_dashboard(filters)
         samples = {'appointments': lambda r: True, 'waiting': lambda r: r['waiting'] is not None,
             'operation': lambda r: r['operation'] is not None, 'turnaround': lambda r: r['turnaround'] is not None,

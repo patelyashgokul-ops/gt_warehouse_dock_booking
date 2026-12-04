@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from odoo import api, fields, models
 from odoo.exceptions import AccessError
@@ -44,11 +44,16 @@ class CapacityRevision(models.Model):
             if previous and previous.configuration == config:
                 continue
             stamp = datetime.now(timezone.utc).replace(tzinfo=None)
+            if previous and stamp <= previous.effective_at:
+                stamp = previous.effective_at + timedelta(microseconds=1)
             super(CapacityRevision, History).create(dict(company_id=wh.company_id.id, warehouse_id=wh.id,
                 effective_at=stamp, configuration=config))
 
     @api.model
     def _initialize(self):
         warehouses = self.env['gt.dock.door'].sudo().with_context(active_test=False).search([]).warehouse_id
-        self.env['gt.dock.door']._lock_warehouses(warehouses)
-        self._capture(warehouses, baseline_only=True)
+        for company in warehouses.company_id:
+            scoped = self.sudo().with_context(allowed_company_ids=[company.id])
+            subset = warehouses.filtered(lambda w: w.company_id == company)
+            scoped.env['gt.dock.door']._lock_warehouses(subset)
+            scoped._capture(subset, baseline_only=True)
