@@ -389,6 +389,11 @@ class TestAnalytics(DockCase):
         self.assertAlmostEqual(d['capacity']['utilization'],200/3)
         self.assertEqual(d['warehouses'][0]['capacity'],d['capacity'])
         self.assertEqual(d['trends'][0]['capacity'],d['capacity'])
+        by_op={row['name']:row['capacity'] for row in d['operations']}
+        self.assertEqual(by_op['loading']['available_minutes'],720)
+        self.assertEqual(by_op['loading']['occupied_minutes'],120)
+        self.assertEqual(by_op['unloading']['occupied_minutes'],360)
+        self.assertAlmostEqual(by_op['loading']['utilization']+by_op['unloading']['utilization'],200/3)
         for grouping in ('week','month'):
             f['grouping']=grouping
             grouped=self.dashboard(f)

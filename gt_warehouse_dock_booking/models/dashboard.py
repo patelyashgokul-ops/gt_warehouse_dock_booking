@@ -361,6 +361,12 @@ class DockDashboard(models.AbstractModel):
                 r['start'], r['end'] = self._local_range(r['date_from'], r['date_to'], r['timezone'])
             rows = self._capacity(docks.filtered(lambda d: d.warehouse_id.id in scopes), scopes, occupancy, planned, revisions, cutoff)
             trends.append(dict(period=key, performance=self._aggregate(trend_records[key], samples), capacity=self._weighted(rows)))
+        operations = []
+        for op in ('loading', 'unloading'):
+            op_rows = self._capacity(docks, ranges, occupancy.filtered(lambda b: b.operation_type == op),
+                planned.filtered(lambda b: b.operation_type == op), revisions, cutoff)
+            operations.append(dict(name=op, performance=self._aggregate(cohort.filtered(lambda b: b.operation_type == op), samples),
+                                   capacity=self._weighted(op_rows)))
         share = any(filters.get(k) for k in ('operation_type', 'booking_type', 'carrier_id', 'responsible_user_id', 'state'))
         details = [dict(id=b.id, booking=b.name, vehicle=b.vehicle_registration, carrier=b.carrier_id.display_name or 'Carrier Not Specified',
             dock=b.dock_id.code, warehouse=b.warehouse_id.display_name, state=b.state, operation_type=b.operation_type,
@@ -383,7 +389,7 @@ class DockDashboard(models.AbstractModel):
             periods=[dict(warehouse=w.display_name, **{k: str(v) for k, v in ranges[w.id].items()}) for w in whs],
             capacity_label='Selected operation share of dock capacity' if share else 'Actual physical dock utilization',
             snapshot=snapshot, performance=self._aggregate(cohort, samples), capacity=self._weighted(capacity), docks=capacity,
-            warehouses=warehouses, carriers=carriers, operations=[dict(name=op, performance=self._aggregate(cohort.filtered(lambda b: b.operation_type == op), samples)) for op in ('loading', 'unloading')],
+            warehouses=warehouses, carriers=carriers, operations=operations,
             trends=trends, exceptions=exceptions, notification_failures=failed, details=details,
             coverage_warning='Capacity before the first effective configuration revision is unknown. Incomplete full-period utilization is N/A; minute totals cover verified subperiods only.')
 
