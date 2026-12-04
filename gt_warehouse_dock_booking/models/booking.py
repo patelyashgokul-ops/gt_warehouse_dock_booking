@@ -312,6 +312,14 @@ class DockBooking(models.Model):
         pickings = self.env['stock.picking'].search([('id', 'in', self.picking_link_ids.picking_id.ids)])
         return dict(type='ir.actions.act_window', name=_('Transfers'), res_model='stock.picking', view_mode='list,form', domain=[('id', 'in', pickings.ids)])
 
+    def action_available_docks(self):
+        self.ensure_one()
+        self.check_access('read')
+        ids = self.find_available_docks(self.warehouse_id.id, self.operation_type, self.planned_start, self.planned_end,
+                                        booking_id=self.id if self.state == 'confirmed' else False)
+        return dict(type='ir.actions.act_window', name=_('Available docks — advisory; revalidated at confirmation'),
+                    res_model='gt.dock.door', view_mode='list,form', domain=[('id', 'in', ids)])
+
     @api.model
     def _validate_future_configuration(self, warehouses):
         bookings = self.sudo().search([('warehouse_id', 'in', warehouses.ids), ('state', 'in', self._reservation_states()), ('planned_end', '>', fields.Datetime.now())])

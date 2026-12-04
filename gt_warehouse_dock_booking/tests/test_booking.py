@@ -446,7 +446,7 @@ class TestBooking(DockCase):
         product = self.env['product.product'].create({'name':'Dock stock integrity product','is_storable':True})
         p, b = self.picking(), self.booking()
         move = self.env['stock.move'].create(dict(product_id=product.id,product_uom_qty=5,
-            product_uom=product.uom_id.id,picking_id=p.id,location_id=p.location_id.id,location_dest_id=p.location_dest_id.id))
+            product_uom_id=product.uom_id.id,picking_id=p.id,location_id=p.location_id.id,location_dest_id=p.location_dest_id.id))
         p.action_confirm()
         self.link(b,p)
         def snapshot():
