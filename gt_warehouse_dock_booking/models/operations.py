@@ -230,7 +230,9 @@ class DockOperations(models.Model):
                 if b.state != 'arrived':
                     raise ValidationError(_('Only arrived vehicles can start an operation.'))
                 dock = b.dock_id
-                if not dock or not dock.active or not b.warehouse_id.active or dock.operation_type not in ('both', b.operation_type):
+                if (not dock or dock.company_id != b.company_id or dock.warehouse_id != b.warehouse_id
+                        or b.warehouse_id.company_id != b.company_id or not dock.active
+                        or not b.warehouse_id.active or dock.operation_type not in ('both', b.operation_type)):
                     raise ValidationError(_('An active compatible dock and warehouse are required.'))
                 if self.env['gt.dock.block'].sudo().search_count([('dock_id', '=', dock.id),
                         ('start_datetime', '<=', now), ('end_datetime', '>', now)], limit=1):
