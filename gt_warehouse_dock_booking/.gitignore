@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 .test/odoo-data/
 .test/phase4-ui-data/
+.test/phase5-ui-data/

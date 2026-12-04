@@ -47,6 +47,16 @@ class DockDashboard(models.AbstractModel):
                    'operation_type', 'booking_type', 'carrier_id', 'responsible_user_id', 'state', 'grouping'}
         if not isinstance(filters, dict) or set(filters) - allowed:
             raise ValidationError('Unsupported reporting filters.')
+        for key in ('date_from','date_to','preset','grouping','operation_type','booking_type','state'):
+            if filters.get(key) and not isinstance(filters[key], str):
+                raise ValidationError('Reporting dates and selections must be text values.')
+        if filters.get('preset') == 'custom':
+            try:
+                start_date, end_date = (fields.Date.to_date(filters.get(k)) for k in ('date_from','date_to'))
+            except (TypeError,ValueError):
+                raise ValidationError('Supply valid start and end dates.')
+            if not start_date or not end_date or not 0 <= (end_date-start_date).days < 366:
+                raise ValidationError('Reporting range must contain 1–366 calendar days.')
         company = filters.get('company_id', self.env.company.id)
         if type(company) is not int or company not in self.env.companies.ids:
             raise AccessError('Select an active authorized company.')

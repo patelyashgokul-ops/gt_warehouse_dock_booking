@@ -432,3 +432,39 @@ class TestAnalytics(DockCase):
             warehouse_ids=[Command.set([self.a1.id])],preset='last_week',state='departed'))
         self.assertEqual(wizard._filters()['preset'],'last_week')
         self.assertEqual(wizard._filters()['state'],'departed')
+
+    def test_real_company_contexts_report_export_and_rendering(self):
+        b=self.completed()
+        self.env.flush_all()
+        Report=self.env['gt.dock.booking.report']
+        manager=self.users['manager']
+        a=Report.with_user(manager).with_context(allowed_company_ids=[self.company_a.id])
+        both=Report.with_user(manager).with_context(allowed_company_ids=[self.company_a.id,self.company_b.id])
+        only_b=Report.with_user(manager).with_context(allowed_company_ids=[self.company_b.id])
+        self.assertIn(b.id,a.search([]).ids)
+        self.assertIn(b.id,both.search([]).ids)
+        self.assertNotIn(b.id,only_b.search([]).ids)
+        self.assertEqual(a.browse(b.id).export_data(['booking_id','waiting_minutes'])['datas'][0][1],20)
+        with self.assertRaises(AccessError): only_b.browse(b.id).export_data(['waiting_minutes'])
+        scheduler=self.as_user(Report,'scheduler')
+        with self.assertRaises(AccessError): scheduler.browse(b.id).export_data(['waiting_minutes'])
+        w=self.as_user(self.env['gt.dock.report.wizard']).create(dict(company_id=self.company_a.id,
+            warehouse_ids=[Command.set([self.a1.id])],date_from='2027-01-04',date_to='2027-01-04'))
+        render=self.env['report.gt_warehouse_dock_booking.operational_report'].with_user(manager).with_context(allowed_company_ids=[self.company_b.id])
+        with self.assertRaises(AccessError): render._get_report_values(w.ids)
+        options=self.env['gt.dock.dashboard'].with_user(manager).with_context(allowed_company_ids=[self.company_b.id]).get_filter_options()
+        self.assertNotIn(self.a1.id,[row['id'] for row in options['warehouses']])
+
+    def test_invalid_historical_pair_disclosed_without_zero_sample(self):
+        from ..models.analytics_intervals import ratio
+        b=self.env['gt.dock.booking'].new(dict(planned_start='2027-01-04 09:00:00',planned_end='2027-01-04 10:00:00',
+            actual_arrival='2027-01-04 09:30:00',actual_operation_start='2027-01-04 09:00:00'))
+        sample=self.service()._samples(b)[b.id]
+        self.assertIsNone(sample['waiting'])
+        self.assertEqual(sample['invalid_durations'],1)
+        self.assertIsNone(ratio(0,0))
+
+    def test_public_filter_types_are_validated(self):
+        for key in ('preset','grouping','operation_type','booking_type','state','date_from','date_to'):
+            f=self.filters();f[key]={'unexpected':'object'}
+            with self.subTest(key=key),self.assertRaises(ValidationError): self.dashboard(f)
