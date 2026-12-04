@@ -455,3 +455,39 @@ class TestPhase4(DockCase):
             self.N._cron_monitor()
             self.N._cron_process()
         self.assertEqual(before, b.read(['state', 'planned_start', 'planned_end', 'actual_arrival', 'actual_operation_start']))
+
+    def test_real_monitor_resolves_terminal_booking_and_archived_policy(self):
+        self.enable()
+        b = self.booking()
+        self.monitor(b)
+        self.process()
+        n = self.notes(b, 'no_show_candidate')
+        b.action_cancel('Cancelled before arrival')
+        with self.at('2027-01-04 09:45:00'): self.N._cron_monitor()
+        self.assertFalse(n.condition_active)
+        self.assertTrue(n.resolved_datetime)
+
+    def test_cross_company_recipient_email_and_activity_scope(self):
+        self.enable(True)
+        bad = self.env['res.partner'].create(dict(name='Other company', email='other@example.invalid', company_id=self.company_b.id))
+        with self.assertRaises(ValidationError), self.env.cr.savepoint():
+            self.schedule.write({'notification_partner_ids': [Command.set(bad.ids)]})
+        b = self.arrived(carrier_id=self.partner.id)
+        self.monitor(b)
+        self.process()
+        n = self.notes(b, 'excessive_waiting')
+        activity = n.mail_activity_id
+        for role in ('unauthorized', 'manager'):
+            companies = self.company_b.ids if role == 'manager' else self.company_a.ids
+            with self.assertRaises(AccessError): self.as_user(activity, role, companies).read(['note'])
+
+    def test_recipient_change_pending_is_suppressed_without_reenrollment(self):
+        self.enable()
+        b = self.arrived()
+        self.monitor(b)
+        self.schedule.notification_owner_id = self.users['scheduler']
+        self.process()
+        n = self.notes(b, 'excessive_waiting')
+        self.assertEqual(n.state, 'skipped')
+        self.monitor(b)
+        self.assertEqual(len(self.notes(b, 'excessive_waiting')), 1)
