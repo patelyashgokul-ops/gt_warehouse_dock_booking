@@ -246,7 +246,9 @@ class DockNotification(models.Model):
                 service.env['gt.dock.door']._lock_warehouses(s.warehouse_id)
                 s.invalidate_recordset()
                 Booking = service.env['gt.dock.booking']
-                domain = [('warehouse_id', '=', s.warehouse_id.id), ('state', 'in', ['confirmed', 'arrived', 'in_progress', 'operation_completed'])]
+                domain = [('warehouse_id', '=', s.warehouse_id.id), '|',
+                    ('state', 'in', ['confirmed', 'arrived', 'in_progress', 'operation_completed']),
+                    ('notification_ids.condition_active', '=', True)]
                 batch = Booking.search(domain + [('id', '>', s.notification_scan_id)], order='id', limit=200)
                 if not batch:
                     batch = Booking.search(domain, order='id', limit=200)
@@ -327,7 +329,9 @@ class DockNotification(models.Model):
             records = service.search([('company_id', '=', company.id), ('state', 'in', ['pending', 'failed']),
                 ('attempt_count', '<', 3), '|', ('next_retry_datetime', '=', False), ('next_retry_datetime', '<=', cutoff)], order='warehouse_id,id', limit=200)
             # Collect ALL warehouses before any per-record work; matches lifecycle lock order.
-            queued = service.search([('company_id', '=', company.id), ('state', '=', 'queued')], order='warehouse_id,id', limit=200)
+            queued = service.search([('company_id', '=', company.id), ('state', '=', 'queued'),
+                '|', ('channel', '=', 'email'), '|', ('mail_activity_id', '=', False), ('mail_activity_id.active', '=', False)],
+                order='warehouse_id,id', limit=200)
             service.env['gt.dock.door']._lock_warehouses(records.warehouse_id | queued.warehouse_id)
             service._process_pending(records, cutoff)
             for n in queued:
@@ -374,6 +378,8 @@ class DockNotification(models.Model):
 
 class NotificationBooking(models.Model):
     _inherit = 'gt.dock.booking'
+
+    notification_ids = fields.One2many('gt.dock.notification', 'booking_id', readonly=True)
 
     def _event(self, kind, **kwargs):
         event = super()._event(kind, **kwargs)
