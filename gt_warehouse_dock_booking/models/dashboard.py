@@ -290,7 +290,7 @@ class DockDashboard(models.AbstractModel):
             snapshot[key] = stats([m[metric] for m in metrics.values()])
         exceptions = [dict(id=b.id, booking=b.name, vehicle=b.vehicle_registration, warehouse=b.warehouse_id.display_name,
             dock=b.dock_id.code, responsible=b.responsible_user_id.display_name, state=b.state,
-            conditions=metrics[b.id]['operational_exceptions'], waiting=metrics[b.id]['live_waiting_minutes'],
+            conditions=metrics[b.id]['operational_exceptions'], codes=metrics[b.id]['exception_codes'], waiting=metrics[b.id]['live_waiting_minutes'],
             overrun=metrics[b.id]['live_overrun_minutes']) for b in live if metrics[b.id]['has_operational_exception']]
         revisions = self._bounded('gt.dock.capacity.revision', [('warehouse_id', 'in', whs.ids), ('effective_at', '<=', cutoff)], limit=20000)
         if ranges:
@@ -359,10 +359,23 @@ class DockDashboard(models.AbstractModel):
             'operation': lambda r: r['operation'] is not None, 'turnaround': lambda r: r['turnaround'] is not None,
             'late': lambda r: r['late'] is True, 'no_show': lambda r: r['state'] == 'no_show',
             'overrun': lambda r: (r['overrun'] or 0) > 0}
+        states = ('confirmed', 'arrived', 'in_progress', 'cancelled', 'no_show')
+        if metric in states:
+            samples[metric] = lambda r: r['state'] == metric
+        if metric in ('operations_completed', 'vehicles_departed'):
+            field = 'operation' if metric == 'operations_completed' else 'turnaround'
+            samples[metric] = lambda r: r[field] is not None
+        live_kpis = {'waiting_vehicles': lambda r: 'vehicle_waiting' in r['codes'],
+                     'excessive_waiting': lambda r: 'excessive_waiting' in r['codes'],
+                     'active_overruns': lambda r: (r['overrun'] or 0) > 0,
+                     'no_show_candidates': lambda r: 'no_show_candidate' in r['codes'],
+                     'overdue_not_started': lambda r: 'planned_slot_expired' in r['codes']}
         if metric in samples:
             ids = [r['id'] for r in data['details'] if samples[metric](r)]
         elif metric == 'exceptions':
             ids = [r['id'] for r in data['exceptions']]
+        elif metric in live_kpis:
+            ids = [r['id'] for r in data['exceptions'] if live_kpis[metric](r)]
         else:
             raise ValidationError('Unsupported KPI drill-down.')
         return dict(type='ir.actions.act_window', name='Contributing appointments — refreshed current truth',

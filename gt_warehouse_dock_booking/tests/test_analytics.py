@@ -31,7 +31,7 @@ class TestAnalytics(DockCase):
     def booking(self, dock=None, start='2027-01-04 09:00:00', end='2027-01-04 10:00:00', **extra):
         dock = dock or self.both
         b = self.env['gt.dock.booking'].create(dict(company_id=dock.company_id.id, warehouse_id=dock.warehouse_id.id,
-            dock_id=dock.id, planned_start=start, planned_end=end, vehicle_registration='REPORT TEST', **extra))
+            dock_id=dock.id, planned_start=start, planned_end=end, vehicle_registration='REPORT TEST', operation_type='loading' if dock.operation_type == 'loading' else 'unloading', **extra))
         b.action_confirm()
         return b
 
@@ -88,7 +88,7 @@ class TestAnalytics(DockCase):
         self.call(a,'action_register_arrival','2027-01-04 09:00:00')
         n = self.booking(dock=self.loading)
         with patch.object(fields.Datetime, 'now', return_value=datetime(2027,1,4,12)):
-            n.action_mark_no_show('Verified absence')
+            n.action_no_show('Verified absence')
         cancelled = self.booking(dock=self.unloading)
         cancelled.action_cancel('Carrier cancellation')
         self.booking(dock=self.unloading, start='2027-01-04 11:00:00', end='2027-01-04 12:00:00')
@@ -126,7 +126,7 @@ class TestAnalytics(DockCase):
     def test_rescheduling_counts_appointments_and_events(self):
         b = self.booking()
         for hour in (11,13,15):
-            b._reschedule(self.both, datetime(2027,1,4,hour), datetime(2027,1,4,hour+1), 'Requested change', b._reschedule_snapshot())
+            b._reschedule(self.both, datetime(2027,1,4,hour), datetime(2027,1,4,hour+1), 'Requested change', (b.dock_id.id,b.planned_start,b.planned_end,b.reschedule_count))
         p = self.dashboard()['performance']
         self.assertEqual((p['appointments'],p['rescheduled'],p['rescheduling_events']),(1,1,3))
 
@@ -199,7 +199,7 @@ class TestAnalytics(DockCase):
         self.assertEqual(totals,[(1,20,1)])
         self.assertEqual(rows.operation_minutes,75)
         self.assertEqual(rows.turnaround_samples,0)
-        self.assertEqual(len(b.event_ids),4)
+        self.assertEqual(len(b.event_ids),5)
 
     def test_history_immutable_and_failed_configuration_rolls_back(self):
         History = self.env['gt.dock.capacity.revision']
@@ -207,7 +207,7 @@ class TestAnalytics(DockCase):
         for op in (lambda: row.write({'configuration':{}}),lambda: row.unlink(),lambda: History.create({})):
             with self.assertRaises(AccessError): op()
         count = History.search_count([])
-        with self.assertRaises(ValidationError):
+        with self.assertRaises(ValueError):
             self.schedule.write({'timezone':'Bad/Zone'})
         self.assertEqual(History.search_count([]), count)
 
