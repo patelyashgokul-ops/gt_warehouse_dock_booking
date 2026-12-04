@@ -101,7 +101,11 @@ class DockOperations(models.Model):
 
     def _operational_write(self, values):
         # Private, RPC-inaccessible; callers have checked role/access and resources.
-        return super(DockBooking, self).write(values)
+        result = super(DockBooking, self).write(values)
+        if 'state' in values:
+            self.dock_id.invalidate_recordset(['current_booking_id', 'is_occupied'])
+            self.invalidate_model(['dock_occupied', 'occupying_booking_id'])
+        return result
 
     def _policy_values(self):
         self.ensure_one()
@@ -385,6 +389,8 @@ class DockOperations(models.Model):
         cutoff = fields.Datetime.now()
         occupants = self.search([('dock_id', 'in', self.dock_id.ids), ('state', '=', 'in_progress')])
         by_dock = {b.dock_id.id: b.id for b in occupants}
+        occupied_docks = {dock.id for (dock,) in self.sudo()._read_group([
+            ('dock_id', 'in', self.dock_id.ids), ('state', '=', 'in_progress')], ['dock_id'], [])}
         blocks = self.env['gt.dock.block'].search([('dock_id', 'in', self.dock_id.ids),
             ('start_datetime', '<=', cutoff), ('end_datetime', '>', cutoff)])
         blocked = set(blocks.dock_id.ids)
@@ -448,7 +454,7 @@ class DockOperations(models.Model):
                 is_dock_overrun=bool(live_overrun), is_no_show_candidate=no_show,
                 is_overdue_not_started=overdue, has_operational_exception=bool(exceptions),
                 operational_exceptions='; '.join(labels[code] for code in exceptions), exception_codes=exceptions,
-                dock_occupied=b.dock_id.id in by_dock,
+                dock_occupied=b.dock_id.id in occupied_docks,
                 occupying_booking_id=by_dock.get(b.dock_id.id, False),
                 exception_identities=[f'{b.id}:{code}:1' for code in exceptions])
         return result
@@ -551,13 +557,15 @@ class OperationalDoor(models.Model):
         now = fields.Datetime.now()
         occupants = self.env['gt.dock.booking'].search([('dock_id', 'in', self.ids), ('state', '=', 'in_progress')])
         by_dock = {b.dock_id.id: b for b in occupants}
+        occupied_docks = {dock.id for (dock,) in self.env['gt.dock.booking'].sudo()._read_group([
+            ('dock_id', 'in', self.ids), ('state', '=', 'in_progress')], ['dock_id'], [])}
         blocked = set(self.env['gt.dock.block'].search([('dock_id', 'in', self.ids),
             ('start_datetime', '<=', now), ('end_datetime', '>', now)]).dock_id.ids)
         schedules = self.env['gt.dock.schedule'].search([('warehouse_id', 'in', self.warehouse_id.ids)])
         working = {s.warehouse_id.id: s.covers_interval(now, now + timedelta(microseconds=1)) for s in schedules}
         for dock in self:
             dock.current_booking_id = by_dock.get(dock.id, False)
-            dock.is_occupied = dock.id in by_dock
+            dock.is_occupied = dock.id in occupied_docks
             dock.is_currently_blocked = dock.id in blocked
             dock.is_within_working_hours = working.get(dock.warehouse_id.id, False)
 

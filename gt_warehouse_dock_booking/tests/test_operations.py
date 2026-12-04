@@ -569,6 +569,20 @@ class TestOperations(DockCase):
             self.rejected(lambda: b.action_start_operation('Manager reason'))
         self.assertEqual(b.state, 'arrived')
 
+    def test_hidden_occupant_exposes_only_generic_unavailability(self):
+        a = self.started()
+        b = self.arrived(start='2027-01-04 10:00:00', end='2027-01-04 11:00:00')
+        self.env['ir.access'].create(dict(name='Restricted occupying appointment',
+            model_id=self.env['ir.model']._get_id('gt.dock.booking'), operation='crud', domain="[('id','!=',%s)]" % a.id))
+        visible_b = self.as_user(b, 'manager')
+        m = self.metric(visible_b)
+        self.assertTrue(m['dock_occupied'])
+        self.assertFalse(m['occupying_booking_id'])
+        door = self.as_user(self.both, 'manager')
+        self.assertTrue(door.is_occupied)
+        self.assertFalse(door.current_booking_id)
+        self.rejected(lambda: self.call(b, 'action_start_operation', '2027-01-04 10:05:00', 'manager'))
+
     @mute_logger('odoo.sql_db')
     def test_database_occupancy_and_chronology_backstops(self):
         a = self.started()
