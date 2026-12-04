@@ -131,17 +131,26 @@ class DockScheduleLine(models.Model):
             raise ValidationError(_('Working period company and warehouse are inherited from the schedule.'))
         result = super().create(vals_list)
         for line in result:
-            line.schedule_id.message_post(body=_('Working period added: %s', str(line.read([
-                'weekday', 'opening_time', 'closing_time', 'active'])[0])))
+            line.schedule_id.message_post(body=_('Working period added: %s', line._period_description()))
         return result
+
+    def _period_description(self):
+        self.ensure_one()
+        weekday = dict(self._fields['weekday']._description_selection(self.env))[self.weekday]
+        opening_hour, opening_minute = divmod(round(self.opening_time * 60), 60)
+        closing_hour, closing_minute = divmod(round(self.closing_time * 60), 60)
+        return _('%(weekday)s %(opening)s–%(closing)s (%(status)s)',
+                 weekday=weekday, opening=f'{opening_hour:02}:{opening_minute:02}',
+                 closing=f'{closing_hour:02}:{closing_minute:02}', status=_('Active') if self.active else _('Archived'))
 
     def write(self, vals):
         if {'schedule_id', 'company_id', 'warehouse_id'} & vals.keys():
             raise ValidationError(_('Working periods cannot be reassigned. Archive and add a new period.'))
-        previous = self.read(['weekday', 'opening_time', 'closing_time', 'active'])
+        previous = {line.id: line._period_description() for line in self}
         result = super().write(vals)
-        for line, old in zip(self, previous):
-            line.schedule_id.message_post(body=_('Working period changed from %(old)s to %(new)s', old=str(old), new=str(vals)))
+        for line in self:
+            line.schedule_id.message_post(body=_('Working period changed: %(old)s → %(new)s',
+                old=previous[line.id], new=line._period_description()))
         return result
 
     @api.constrains('schedule_id', 'weekday', 'opening_time', 'closing_time', 'active')
