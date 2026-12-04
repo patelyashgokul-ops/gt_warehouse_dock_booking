@@ -4,7 +4,7 @@
                 'transaction-safe planned and actual capacity, vehicle lifecycle, audited '
                 'corrections, standard transfer links, calendar, Kanban and configurable '
                 'notifications.',
- 'version': '20.0.5.0.0',
+ 'version': '20.0.6.0.0',
  'author': 'Golok Technology',
  'support': 'patelyash.gokul@gmail.com',
  'category': 'Supply Chain/Inventory',
