@@ -216,7 +216,7 @@ class DockOperations(models.Model):
                 raise ValidationError(_('A cancelled linked transfer requires a manager acknowledgment before starting.'))
 
     def _picking_issue_token(self, picking):
-        return '%s:%s' % (picking.state, fields.Datetime.to_string(picking.write_date))
+        return '%s:%s' % (picking.state, picking.write_date.isoformat() if picking.write_date else '')
 
     def action_start_operation(self, authorization_reason=False):
         if authorization_reason and not isinstance(authorization_reason, str):
@@ -399,9 +399,14 @@ class DockOperations(models.Model):
         def minutes(left, right):
             return max(0.0, (right - left).total_seconds() / 60) if left and right else None
 
+        legacy_schedules = self.env['gt.dock.schedule'].with_context(active_test=False).search([
+            ('warehouse_id', 'in', self.filtered(lambda b: not b.policy_captured).warehouse_id.ids)])
+        legacy_policy = {s.warehouse_id.id: dict(effective_late_grace=s.late_arrival_grace_minutes,
+            effective_no_show_grace=s.no_show_grace_minutes, effective_waiting_threshold=s.waiting_alert_minutes)
+            for s in legacy_schedules}
         for b in self:
-            policy = b._effective_policy() if b.state != 'draft' else {
-                'effective_late_grace': 0, 'effective_no_show_grace': 0, 'effective_waiting_threshold': 30}
+            policy = {k: b[k] for k in POLICY} if b.policy_captured else legacy_policy.get(b.warehouse_id.id, {
+                'effective_late_grace': 0, 'effective_no_show_grace': 0, 'effective_waiting_threshold': 30})
             arrival, start, end, departure = [b[k] for k in TIMES]
             waiting = minutes(arrival, start)
             live_waiting = minutes(arrival, cutoff) if b.state == 'arrived' else None
@@ -457,6 +462,7 @@ class DockOperations(models.Model):
         elif kind == 'overdue':
             domain = Domain([('state', 'in', ['confirmed', 'arrived']), ('planned_end', '<', now)])
         elif kind == 'late':
+            self.flush_model(['actual_arrival', 'planned_start', 'effective_late_grace'])
             query = self._search([('actual_arrival', '!=', False)])
             query.add_where(SQL("actual_arrival > planned_start + effective_late_grace * interval '1 minute'"))
             domain = Domain('id', 'in', query)
@@ -464,6 +470,7 @@ class DockOperations(models.Model):
             state = 'confirmed' if kind == 'no_show' else 'arrived'
             field = 'planned_start' if kind == 'no_show' else 'actual_arrival'
             policy_field = 'effective_no_show_grace' if kind == 'no_show' else 'effective_waiting_threshold'
+            self.flush_model([field, policy_field])
             query = self._search([('state', '=', state), ('policy_captured', '=', True)])
             query.add_where(SQL("%s <= %s - %s * interval '1 minute'", SQL.identifier(self._table, field), now, SQL.identifier(self._table, policy_field)))
             terms = [Domain('id', 'in', query)]
@@ -487,11 +494,29 @@ class DockOperations(models.Model):
     def _search_overdue(self, operator, value): return self._search_live('overdue', operator, value)
     @api.model
     def _search_exception(self, operator, value):
+        if operator not in ('=', '!=', 'in', 'not in'):
+            return NotImplemented
+        self.flush_model(['actual_operation_start', 'actual_operation_end', 'planned_start', 'planned_end'])
+        historical = self._search([('actual_operation_start', '!=', False)])
+        historical.add_where(SQL('actual_operation_start > planned_start OR actual_operation_end > planned_end'))
+        # Maintenance and transfer queries preserve caller rules. Hidden stock
+        # details never enter queues or public service results.
+        now = fields.Datetime.now()
+        blocks = self.env['gt.dock.block']._search([('start_datetime', '<=', now), ('end_datetime', '>', now)])
+        blocked_docks = Domain('dock_id', 'any', Domain('block_ids', '=', False)) if False else None
+        maintenance = self.env['gt.dock.block'].search([('id', 'in', blocks)]).dock_id
+        terms = [Domain('id', 'in', historical),
+            Domain([('state', '=', 'in_progress'), ('dock_id', 'in', maintenance.ids)])]
+        if self.env['stock.picking'].has_access('read'):
+            cancelled = self.env['stock.picking']._search([('state', '=', 'cancel')])
+            terms.append(Domain('picking_link_ids.picking_id', 'in', cancelled))
         domain = Domain.OR([Domain('is_late_arrival', '=', True), Domain('is_no_show_candidate', '=', True),
             Domain('is_dock_overrun', '=', True), Domain('is_overdue_not_started', '=', True),
             Domain('state', 'in', ['arrived', 'operation_completed']), Domain('start_exception_reason', '!=', False),
-            Domain('start_delay_minutes', '=', True) if False else Domain('id', '=', 0)])
-        return domain if (operator in ('=', 'in') and (value is True or value == [True])) else ~domain
+            *terms])
+        positive = bool(value) if operator in ('=', '!=') else True in value
+        if operator in ('!=', 'not in'): positive = not positive
+        return domain if positive else ~domain
 
 
 class OperationalEvent(models.Model):
