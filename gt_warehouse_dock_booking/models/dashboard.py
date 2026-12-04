@@ -225,10 +225,11 @@ class DockDashboard(models.AbstractModel):
             working, blocked, covered = [], [], []
             for index, revision in enumerate(history):
                 cfg = revision.configuration
-                # Dates are separately interpreted in the timezone effective for this revision.
+                # Report boundaries use each warehouse's selected local-date scope;
+                # historical working hours use the timezone frozen in the revision.
                 if not cfg.get('timezone'):
                     continue
-                a, b = self._local_range(period['date_from'], period['date_to'], cfg['timezone'])
+                a, b = period['start'], period['end']
                 next_at = history[index + 1].effective_at if index + 1 < len(history) else cutoff
                 windows = intersect([(a, min(b, cutoff))], [(revision.effective_at, next_at)])
                 covered.extend(windows)
@@ -319,6 +320,7 @@ class DockDashboard(models.AbstractModel):
             occupancy = planned = Booking.browse()
         capacity = self._capacity(docks, ranges, occupancy, planned, revisions, cutoff)
         for row in capacity:
+            row['occupied_now'] = row['id'] in occupied_ids
             row['performance'] = self._aggregate(cohort.filtered(lambda b: b.dock_id.id == row['id']), samples)
         warehouses = [dict(id=w.id, name=w.display_name, active_docks=len(active.filtered(lambda d: d.warehouse_id == w)),
             performance=self._aggregate(cohort.filtered(lambda b: b.warehouse_id == w), samples),
@@ -366,7 +368,7 @@ class DockDashboard(models.AbstractModel):
                 filter_labels.append(('Carrier' if key == 'carrier_id' else 'Responsible user') + ': ' + self.env[model].browse(filters[key]).display_name)
         filter_labels.append('Docks: ' + (', '.join(docks.mapped('code')) if filters.get('dock_ids') else 'All in selected warehouses'))
         return dict(cutoff=fields.Datetime.to_string(cutoff), filters=filters, filter_labels=' · '.join(filter_labels), company=self.env['res.company'].browse(filters.get('company_id', self.env.company.id)).display_name,
-            timezone_policy='Warehouse-local dates; effective revision timezone for capacity; UTC timestamps in details.',
+            timezone_policy='Dates use each warehouse configured timezone; historical working hours use effective revision timezones; detail timestamps are UTC.',
             periods=[dict(warehouse=w.display_name, **{k: str(v) for k, v in ranges[w.id].items()}) for w in whs],
             capacity_label='Selected operation share of dock capacity' if share else 'Actual physical dock utilization',
             snapshot=snapshot, performance=self._aggregate(cohort, samples), capacity=self._weighted(capacity), docks=capacity,
