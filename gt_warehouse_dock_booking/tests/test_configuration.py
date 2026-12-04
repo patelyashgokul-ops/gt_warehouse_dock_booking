@@ -219,6 +219,25 @@ class TestConfiguration(DockCase):
             Command.create({'weekday': '2', 'opening_time': 9, 'closing_time': 11})]}))
         self.assertFalse(self.schedule.line_ids.filtered(lambda r: r.weekday == '2'))
 
+    def test_chatter_author_and_recipient_cannot_bypass_parent(self):
+        message = self.as_user(self.other, companies=[self.company_b.id]).message_post(
+            body='Company B', partner_ids=self.users['unauthorized'].partner_id.ids)
+        self.assert_access_denied(lambda: self.as_user(message).read(['body']))
+        self.assert_access_denied(lambda: self.as_user(message, 'unauthorized', companies=[self.company_b.id]).read(['body']))
+        self.assertTrue(self.as_user(message, companies=[self.company_b.id]).read(['body']))
+        self.assertNotIn(message, self.as_user(self.env['mail.message']).search([('model', '=', 'gt.dock.door')]))
+
+    def test_configuration_attachments_cannot_be_published(self):
+        Attachment = self.as_user(self.env['ir.attachment'])
+        values = {'name': 'Internal.txt', 'raw': b'internal', 'res_model': self.loading._name, 'res_id': self.loading.id}
+        self.assert_access_denied(lambda: Attachment.create(dict(values, public=True)))
+        self.assert_access_denied(lambda: Attachment.with_context(default_public=True).create(values))
+        attachment = Attachment.create(values)
+        self.assert_access_denied(lambda: attachment.write({'public': True}))
+        self.assert_access_denied(lambda: attachment.write({'access_token': 'bypass'}))
+        self.assert_access_denied(lambda: attachment.write({'res_id': 0}))
+        self.assert_access_denied(lambda: self.as_user(attachment, 'unauthorized').read(['raw']))
+
     def test_stock_unchanged(self):
         before = {model: self.env[model].search_count([]) for model in ('stock.move', 'stock.quant', 'stock.picking')}
         dock = self.make_dock('NOSTOCK')
