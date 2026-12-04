@@ -104,6 +104,11 @@ class TestBooking(DockCase):
             b.write(vals)
             self.rejected(b.action_confirm)
             self.assertEqual(b.state, 'draft')
+        b = self.env['gt.dock.booking'].with_context(default_vehicle_registration='   ').create(dict(
+            company_id=self.company_a.id,warehouse_id=self.a1.id,dock_id=self.both.id,
+            planned_start='2027-01-04 09:00:00',planned_end='2027-01-04 10:00:00'))
+        self.assertFalse(b.vehicle_registration)
+        self.rejected(b.action_confirm)
 
     def test_capacity_overlap_shapes(self):
         self.booking().action_confirm()

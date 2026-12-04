@@ -98,6 +98,7 @@ class DockBooking(models.Model):
         self._require_scheduler()
         self.check_access('create')
         self._guard_defaults()
+        default_vehicle = self.default_get(['vehicle_registration']).get('vehicle_registration')
         values = []
         for original in vals_list:
             v = dict(original)
@@ -110,8 +111,7 @@ class DockBooking(models.Model):
             if not reference:
                 raise ValidationError(_('Configure the dock booking sequence before creating appointments.'))
             v.update(name=reference, state='draft', company_id=company.id)
-            if 'vehicle_registration' in v:
-                v['vehicle_registration'] = ' '.join((v['vehicle_registration'] or '').upper().split())
+            v['vehicle_registration'] = ' '.join((v.get('vehicle_registration', default_vehicle) or '').upper().split())
             values.append(v)
         with self.env.cr.savepoint():
             bookings = super().create(values)
@@ -252,7 +252,7 @@ class DockBooking(models.Model):
                     continue
                 if b.state != 'draft':
                     raise ValidationError(_('Cancelled appointments cannot be confirmed.'))
-                if not b.vehicle_registration:
+                if not (b.vehicle_registration or '').strip():
                     raise ValidationError(_('Vehicle registration is required before confirmation.'))
                 b._validate_identity()
                 b._validate_slot(b.dock_id, b.planned_start, b.planned_end)
