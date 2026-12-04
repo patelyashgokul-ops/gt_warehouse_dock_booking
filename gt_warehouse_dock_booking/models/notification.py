@@ -62,6 +62,18 @@ class NotificationSchedule(models.Model):
             raise AccessError(self.env._('The notification scan cursor is internal.'))
         return super().write(vals)
 
+    def _set_notification_cursor(self, name, value):
+        self.ensure_one()
+        if name not in ('notification_scan_id', 'notification_event_scan_id'):
+            raise ValueError('Unknown notification cursor')
+        # Warehouse already protected. Cursor bookkeeping cannot affect reservations.
+        # Avoid configuration chatter and revalidating all future slots on each cron.
+        from odoo.tools import SQL
+        self.flush_recordset([name])
+        self.env.cr.execute(SQL('UPDATE gt_dock_schedule SET %s = %s WHERE id = %s',
+                                SQL.identifier(name), value, self.id))
+        self.invalidate_recordset([name])
+
     @api.constrains('notification_owner_id', 'notification_manager_ids', 'notification_partner_ids', 'company_id')
     def _validate_notification_recipients(self):
         for s in self:
@@ -254,7 +266,7 @@ class DockNotification(models.Model):
                 if not batch:
                     batch = Booking.search(domain, order='id', limit=200)
                 service._reconcile(batch, cutoff)
-                super(NotificationSchedule, s).write({'notification_scan_id': batch[-1].id if batch else 0})
+                s._set_notification_cursor('notification_scan_id', batch[-1].id if batch else 0)
 
     @api.model
     def _drain_events(self):
@@ -267,11 +279,13 @@ class DockNotification(models.Model):
             for s in schedules:
                 s.invalidate_recordset()
                 events = service.env['gt.dock.event'].search([('company_id', '=', company.id),
+                    ('notification_requested', '=', True),
                     ('booking_id.warehouse_id', '=', s.warehouse_id.id), ('id', '>', s.notification_event_scan_id)], order='id', limit=200)
                 for event in events:
                     if event.notification_envelope:
                         service._event_intents(event.booking_id, event)
-                super(NotificationSchedule, s).write({'notification_event_scan_id': events[-1].id if events else s.notification_event_scan_id})
+                if events:
+                    s._set_notification_cursor('notification_event_scan_id', events[-1].id)
 
     def _eligible(self, cutoff):
         self.ensure_one()
@@ -394,6 +408,8 @@ class NotificationEvent(models.Model):
     _inherit = 'gt.dock.event'
 
     notification_envelope = fields.Json(readonly=True, groups=MANAGER)
+    notification_requested = fields.Boolean(readonly=True, index=True, groups=MANAGER)
+    _notification_outbox = models.Index('(id, booking_id) WHERE notification_requested')
 
     @api.model
     def _record_event(self, values):
@@ -410,7 +426,7 @@ class NotificationEvent(models.Model):
         if s and kind == 'arrived' and s.notification_internal and s.notification_late_arrival:
             envelope['late'] = service._owners(b, s).ids
             envelope['late_enabled'] = True
-        return super()._record_event(dict(values, notification_envelope=envelope))
+        return super()._record_event(dict(values, notification_envelope=envelope, notification_requested=bool(envelope)))
 
 
 class NotificationMail(models.Model):
