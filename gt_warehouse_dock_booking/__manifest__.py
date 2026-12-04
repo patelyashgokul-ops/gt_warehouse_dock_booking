@@ -1,8 +1,8 @@
 {
     'name': 'Warehouse Dock Booking',
-    'summary': 'Vehicle lifecycle, physical dock occupancy and appointment booking',
+    'summary': 'Dock scheduling workspace, vehicle operations and notification automation',
     'description': 'Warehouse dock configuration and timezone-aware appointment booking, '
-                   'transaction-safe planned and actual capacity, vehicle lifecycle, audited corrections and standard transfer links.',
+                   'transaction-safe planned and actual capacity, vehicle lifecycle, audited corrections, standard transfer links, calendar, Kanban and configurable notifications.',
     'version': '20.0.4.0.0',
     'author': 'Golok Technology',
     'support': 'patelyash.gokul@gmail.com',
