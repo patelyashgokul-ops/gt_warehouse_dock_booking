@@ -306,7 +306,7 @@ class DockDashboard(models.AbstractModel):
         for key, metric in [('waiting', 'live_waiting_minutes'), ('operation', 'live_operation_minutes'), ('premises', 'live_premises_minutes')]:
             snapshot[key] = stats([m[metric] for m in metrics.values()])
         exceptions = [dict(id=b.id, booking=b.name, vehicle=b.vehicle_registration, warehouse=b.warehouse_id.display_name,
-            dock=b.dock_id.code, responsible=b.responsible_user_id.display_name, state=b.state,
+            dock=b.dock_id.code, responsible=b.responsible_user_id.display_name, state=b.state, operation_type=b.operation_type,
             conditions=metrics[b.id]['operational_exceptions'], codes=metrics[b.id]['exception_codes'], waiting=metrics[b.id]['live_waiting_minutes'],
             overrun=metrics[b.id]['live_overrun_minutes']) for b in live if metrics[b.id]['has_operational_exception']]
         revisions = self._bounded('gt.dock.capacity.revision', [('warehouse_id', 'in', whs.ids), ('effective_at', '<=', cutoff)], limit=20000)
@@ -321,6 +321,10 @@ class DockDashboard(models.AbstractModel):
         capacity = self._capacity(docks, ranges, occupancy, planned, revisions, cutoff)
         for row in capacity:
             row['occupied_now'] = row['id'] in occupied_ids
+            row['active'] = row['id'] in set(active.ids)
+            row['blocked_now'] = row['id'] in blocked_ids
+            row['outside_working_now'] = row['id'] in set(outside.ids)
+            row['available_now'] = row['active'] and not (row['occupied_now'] or row['blocked_now'] or row['outside_working_now'])
             row['performance'] = self._aggregate(cohort.filtered(lambda b: b.dock_id.id == row['id']), samples)
         warehouses = [dict(id=w.id, name=w.display_name, active_docks=len(active.filtered(lambda d: d.warehouse_id == w)),
             performance=self._aggregate(cohort.filtered(lambda b: b.warehouse_id == w), samples),
@@ -354,6 +358,7 @@ class DockDashboard(models.AbstractModel):
         share = any(filters.get(k) for k in ('operation_type', 'booking_type', 'carrier_id', 'responsible_user_id', 'state'))
         details = [dict(id=b.id, booking=b.name, vehicle=b.vehicle_registration, carrier=b.carrier_id.display_name or 'Carrier Not Specified',
             dock=b.dock_id.code, warehouse=b.warehouse_id.display_name, state=b.state, operation_type=b.operation_type,
+            booking_type=b.booking_type, reschedule_count=b.reschedule_count,
             planned_start=fields.Datetime.to_string(b.planned_start), planned_end=fields.Datetime.to_string(b.planned_end),
             **{k: fields.Datetime.to_string(b[k]) if b[k] else None for k in ('actual_arrival', 'actual_operation_start', 'actual_operation_end', 'actual_departure')},
             **samples[b.id]) for b in cohort]
@@ -385,6 +390,10 @@ class DockDashboard(models.AbstractModel):
             'operation': lambda r: r['operation'] is not None, 'turnaround': lambda r: r['turnaround'] is not None,
             'late': lambda r: r['late'] is True, 'no_show': lambda r: r['state'] == 'no_show',
             'overrun': lambda r: (r['overrun'] or 0) > 0}
+        if metric in ('loading','unloading','scheduled','walk_in'):
+            samples[metric] = lambda r: r['operation_type'] == metric or r['booking_type'] == metric
+        if metric in ('rescheduled','rescheduling_events'):
+            samples[metric] = lambda r: r['reschedule_count'] > 0
         states = ('confirmed', 'arrived', 'in_progress', 'cancelled', 'no_show')
         if metric in states:
             samples[metric] = lambda r: r['state'] == metric
@@ -395,9 +404,26 @@ class DockDashboard(models.AbstractModel):
                      'excessive_waiting': lambda r: 'excessive_waiting' in r['codes'],
                      'active_overruns': lambda r: (r['overrun'] or 0) > 0,
                      'no_show_candidates': lambda r: 'no_show_candidate' in r['codes'],
-                     'overdue_not_started': lambda r: 'planned_slot_expired' in r['codes']}
+                     'overdue_not_started': lambda r: 'planned_slot_expired' in r['codes'],
+                     'awaiting_departure': lambda r: r['state'] == 'operation_completed'}
+        # In-progress operations without an exception must also contribute to live operation drill-downs.
+        if metric in ('live_loading','live_unloading'):
+            _, _, base, _ = self._scope(filters, fields.Datetime.now())
+            records = self._bounded('gt.dock.booking', base + [('state','=','in_progress'),('operation_type','=',metric.removeprefix('live_'))])
+            return dict(type='ir.actions.act_window',name='Active operations — refreshed current truth',res_model='gt.dock.booking',
+                        view_mode='list,form',domain=[('id','in',records.ids)])
+        physical_kpis = {'active_docks':'active','occupied_docks':'occupied_now','available_docks':'available_now',
+                         'blocked_docks':'blocked_now','outside_working_docks':'outside_working_now'}
+        if metric in physical_kpis:
+            field = physical_kpis[metric]
+            ids = [r['id'] for r in data['docks'] if r[field] and (r['active'] or metric == 'occupied_docks')]
+            return dict(type='ir.actions.act_window',name='Physical docks — current refreshed conditions',res_model='gt.dock.door',
+                        view_mode='list,form',domain=[('id','in',ids)],context={'active_test':False})
         if metric in samples:
             ids = [r['id'] for r in data['details'] if samples[metric](r)]
+            if metric == 'rescheduling_events':
+                return dict(type='ir.actions.act_window',name='Rescheduling events for selected appointment cohort',res_model='gt.dock.event',
+                            view_mode='list,form',domain=[('booking_id','in',ids),('event_type','=','rescheduled')])
         elif metric == 'exceptions':
             ids = [r['id'] for r in data['exceptions']]
         elif metric in live_kpis:

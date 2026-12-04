@@ -10,7 +10,7 @@ export class DockControlCenter extends Component {
     setup() {
         this.orm = useService("orm");
         this.action = useService("action");
-        this.state = proxy({ options: null, data: null, loading: false, error: "",
+        this.state = proxy({ options: null, data: null, loading: false, error: "", dockSort: "dock",
             filters: { company_id: "", warehouse_id: "", dock_id: "", preset: "today",
                 date_from: "", date_to: "", operation_type: "", booking_type: "",
                 carrier_id: "", responsible_user_id: "", state: "", grouping: "day" } });
@@ -36,6 +36,10 @@ export class DockControlCenter extends Component {
 
     get warehouses() { return this.state.options.warehouses.filter(w => w.company_id === Number(this.state.filters.company_id)); }
     get docks() { return this.state.options.docks.filter(d => this.warehouses.some(w => w.id === d.warehouse_id) && (!this.state.filters.warehouse_id || d.warehouse_id === Number(this.state.filters.warehouse_id))); }
+    get dockRows() {
+        const key = this.state.dockSort;
+        return [...this.state.data.docks].sort((a,b) => key === "dock" ? a.dock.localeCompare(b.dock) : key === "appointments" ? b.performance.appointments - a.performance.appointments : (b.utilization ?? -1) - (a.utilization ?? -1));
+    }
     companyChanged() { this.state.filters.warehouse_id = ""; this.state.filters.dock_id = ""; this.state.filters.carrier_id = ""; this.state.filters.responsible_user_id = ""; }
     warehouseChanged() { this.state.filters.dock_id = ""; }
 
