@@ -50,7 +50,7 @@ class TestOperations(DockCase):
         return b
 
     def rejected(self, fn, error=(AccessError, ValidationError, IntegrityError, ValueError)):
-        with self.assertRaises(error), self.cr.savepoint():
+        with self.assertRaises(error):
             fn()
 
     def metric(self, b, time='2027-01-04 10:30:00'):
