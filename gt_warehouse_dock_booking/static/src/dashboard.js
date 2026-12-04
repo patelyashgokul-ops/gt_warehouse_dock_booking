@@ -42,6 +42,11 @@ export class DockControlCenter extends Component {
     }
     companyChanged() { this.state.filters.warehouse_id = ""; this.state.filters.dock_id = ""; this.state.filters.carrier_id = ""; this.state.filters.responsible_user_id = ""; }
     warehouseChanged() { this.state.filters.dock_id = ""; }
+    updateFilter(key, event) {
+        this.state.filters[key] = event.target.value;
+        if (key === "company_id") { this.companyChanged(); }
+        if (key === "warehouse_id") { this.warehouseChanged(); }
+    }
 
     async refresh() {
         const sequence = ++this.request;
