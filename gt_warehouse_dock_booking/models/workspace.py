@@ -36,8 +36,8 @@ class DockWorkspace(models.TransientModel):
     warehouse_id = fields.Many2one('stock.warehouse', required=True,
         default=lambda self: self.env['stock.warehouse'].search([('company_id', '=', self.env.company.id)], limit=1))
     dock_id = fields.Many2one('gt.dock.door')
-    start_datetime = fields.Datetime(required=True, default=fields.Datetime.now)
-    end_datetime = fields.Datetime(required=True, default=lambda self: fields.Datetime.now() + timedelta(days=1))
+    start_datetime = fields.Datetime(required=True, default=lambda self: fields.Datetime.now().replace(second=0, microsecond=0))
+    end_datetime = fields.Datetime(required=True, default=lambda self: fields.Datetime.now().replace(second=0, microsecond=0) + timedelta(days=1))
     operation_type = fields.Selection([('loading', 'Loading'), ('unloading', 'Unloading')])
     booking_type = fields.Selection([('scheduled', 'Scheduled'), ('walk_in', 'Walk-in')])
     state = fields.Selection([(s, s.replace('_', ' ').title()) for s in
@@ -49,6 +49,11 @@ class DockWorkspace(models.TransientModel):
     page = fields.Integer(default=0, help='Zero-based page; up to 100 records per section.')
     last_refresh = fields.Datetime(readonly=True)
     snapshot = fields.Html(readonly=True, sanitize=True)
+
+    @api.depends('warehouse_id')
+    def _compute_display_name(self):
+        for workspace in self:
+            workspace.display_name = self.env._('Dock Workspace — %s', workspace.warehouse_id.display_name or '')
 
     def _scope(self):
         self.ensure_one()

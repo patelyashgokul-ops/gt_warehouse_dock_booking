@@ -491,3 +491,11 @@ class TestPhase4(DockCase):
         self.assertEqual(n.state, 'skipped')
         self.monitor(b)
         self.assertEqual(len(self.notes(b, 'excessive_waiting')), 1)
+
+    def test_workspace_default_interval_has_exact_minute_precision(self):
+        with self.at('2027-01-04 09:42:37'):
+            w = self.as_user(self.env['gt.dock.workspace']).create(dict(company_id=self.company_a.id, warehouse_id=self.a1.id))
+            w.action_refresh()
+        self.assertEqual(w.start_datetime.second, 0)
+        self.assertEqual(w.end_datetime.second, 0)
+        self.assertTrue(w.last_refresh)
