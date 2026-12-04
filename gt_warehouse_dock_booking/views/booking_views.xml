@@ -14,7 +14,7 @@
     <field name="arch" type="xml"><form>
       <header>
         <button name="action_confirm" type="object" string="Confirm" class="btn-primary" invisible="state != 'draft'" groups="gt_warehouse_dock_booking.group_dock_scheduler"/>
-        <button name="action_available_docks" type="object" string="Check Available Docks" invisible="state == 'cancelled'"/>
+        <button name="action_available_docks" type="object" string="Check Available Docks" invisible="state not in ('draft', 'confirmed')"/>
         <button name="action_reschedule_wizard" type="object" string="Reschedule" invisible="state != 'confirmed'" groups="gt_warehouse_dock_booking.group_dock_scheduler"/>
         <button name="action_cancel_wizard" type="object" string="Cancel Appointment" invisible="state not in ('draft', 'confirmed')" groups="gt_warehouse_dock_booking.group_dock_scheduler"/>
         <field name="state" widget="statusbar" statusbar_visible="draft,confirmed,arrived,in_progress,operation_completed,departed"/>
