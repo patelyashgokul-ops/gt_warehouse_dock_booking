@@ -11,8 +11,10 @@ class DockReportWizard(models.TransientModel):
     dock_ids = fields.Many2many('gt.dock.door')
     date_from = fields.Date(required=True, default=fields.Date.context_today)
     date_to = fields.Date(required=True, default=fields.Date.context_today)
+    preset = fields.Selection([(s,s.replace('_',' ').title()) for s in ('today','yesterday','this_week','last_week','this_month','last_month','last_30_days','custom')], required=True, default='custom')
     operation_type = fields.Selection([('loading', 'Loading'), ('unloading', 'Unloading')])
     booking_type = fields.Selection([('scheduled', 'Scheduled'), ('walk_in', 'Walk-in')])
+    state = fields.Selection([(s,s.replace('_',' ').title()) for s in ('confirmed','arrived','in_progress','operation_completed','departed','cancelled','no_show')])
     carrier_id = fields.Many2one('res.partner')
     responsible_user_id = fields.Many2one('res.users')
     include_detail = fields.Boolean(default=True)
@@ -26,7 +28,7 @@ class DockReportWizard(models.TransientModel):
         if self.report_type not in ('operations', 'utilization', 'timing', 'all'):
             raise ValidationError('Invalid report type.')
         return dict(company_id=self.company_id.id, warehouse_ids=self.warehouse_ids.ids, dock_ids=self.dock_ids.ids,
-            preset='custom', date_from=str(self.date_from), date_to=str(self.date_to), operation_type=self.operation_type,
+            preset=self.preset, date_from=str(self.date_from), date_to=str(self.date_to), operation_type=self.operation_type, state=self.state,
             booking_type=self.booking_type, carrier_id=self.carrier_id.id, responsible_user_id=self.responsible_user_id.id)
 
     def action_print(self):

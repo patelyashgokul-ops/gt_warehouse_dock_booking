@@ -2,10 +2,10 @@
   <record id="paperformat_dock_report" model="report.paperformat"><field name="name">Dock Operational Landscape</field><field name="format">A4</field><field name="orientation">Landscape</field><field name="margin_top">15</field><field name="margin_bottom">15</field><field name="margin_left">10</field><field name="margin_right">10</field></record>
   <record id="action_operational_report" model="ir.actions.report"><field name="name">Warehouse Dock Operational Report</field><field name="model">gt.dock.report.wizard</field><field name="report_type">qweb-pdf</field><field name="report_name">gt_warehouse_dock_booking.operational_report</field><field name="paperformat_id" ref="paperformat_dock_report"/><field name="group_ids" eval="[(4,ref('group_dock_manager'))]"/></record>
   <template id="operational_report"><t t-call="web.html_container"><t t-foreach="docs" t-as="o"><t t-call="web.external_layout">
-    <div class="page" style="font-size:11px">
+    <div class="page" style="font-size:13px">
       <h2>Warehouse Dock Operational Report</h2><h4 t-out="report['company']"/>
       <p>Reporting cutoff (UTC): <span t-out="report['cutoff']"/> · Details use UTC timestamps.</p>
-      <p t-out="report['timezone_policy']"/><p>Applied filters: <span t-out="report['filters']"/></p>
+      <p t-out="report['timezone_policy']"/><p>Applied filters: <span t-out="report['filter_labels']"/></p>
       <p t-foreach="report['periods']" t-as="p"><b t-out="p['warehouse']"/>: <span t-out="p['date_from']"/> through <span t-out="p['date_to']"/> (<span t-out="p['timezone']"/>)</p>
       <p t-out="report['coverage_warning']"/>
       <t t-set="k" t-value="report['performance']"/>

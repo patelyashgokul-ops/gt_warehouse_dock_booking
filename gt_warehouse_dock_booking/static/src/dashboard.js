@@ -64,6 +64,7 @@ export class DockControlCenter extends Component {
         // Date presets are resolved server-side per warehouse. Wizard dates are explicit.
         await this.action.doAction("gt_warehouse_dock_booking.action_report_wizard", {additionalContext: {
             default_company_id: f.company_id, default_warehouse_ids: [[6, 0, f.warehouse_ids]], default_dock_ids: [[6, 0, f.dock_ids]],
+            default_preset: f.preset, default_state: f.state,
             default_date_from: p[0]?.date_from, default_date_to: p[0]?.date_to,
             default_operation_type: f.operation_type, default_booking_type: f.booking_type,
             default_carrier_id: f.carrier_id, default_responsible_user_id: f.responsible_user_id }});

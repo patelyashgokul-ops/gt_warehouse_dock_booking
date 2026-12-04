@@ -357,7 +357,15 @@ class DockDashboard(models.AbstractModel):
             **samples[b.id]) for b in cohort]
         failed = self.env['gt.dock.notification'].search_count([('company_id', '=', filters.get('company_id', self.env.company.id)),
             ('booking_id.warehouse_id', 'in', whs.ids), ('booking_id.dock_id', 'in', docks.ids), ('state', '=', 'failed')])
-        return dict(cutoff=fields.Datetime.to_string(cutoff), filters=filters, company=self.env['res.company'].browse(filters.get('company_id', self.env.company.id)).display_name,
+        filter_labels = []
+        for key in ('operation_type','booking_type','state'):
+            if filters.get(key):
+                filter_labels.append(key.replace('_',' ').title() + ': ' + filters[key].replace('_',' ').title())
+        for key, model in (('carrier_id','res.partner'),('responsible_user_id','res.users')):
+            if filters.get(key):
+                filter_labels.append(('Carrier' if key == 'carrier_id' else 'Responsible user') + ': ' + self.env[model].browse(filters[key]).display_name)
+        filter_labels.append('Docks: ' + (', '.join(docks.mapped('code')) if filters.get('dock_ids') else 'All in selected warehouses'))
+        return dict(cutoff=fields.Datetime.to_string(cutoff), filters=filters, filter_labels=' · '.join(filter_labels), company=self.env['res.company'].browse(filters.get('company_id', self.env.company.id)).display_name,
             timezone_policy='Warehouse-local dates; effective revision timezone for capacity; UTC timestamps in details.',
             periods=[dict(warehouse=w.display_name, **{k: str(v) for k, v in ranges[w.id].items()}) for w in whs],
             capacity_label='Selected operation share of dock capacity' if share else 'Actual physical dock utilization',
