@@ -1,0 +1,10 @@
+<odoo><record id="privilege_dock_booking" model="res.groups.privilege"><field name="name">Warehouse Dock Booking</field><field name="category_id" ref="base.module_category_supply_chain"/></record>
+<record id="group_dock_scheduler" model="res.groups"><field name="name">Scheduler</field><field name="privilege_id" ref="privilege_dock_booking"/><field name="implied_ids" eval="[(4, ref('base.group_user'))]"/></record>
+<record id="group_dock_gate_operator" model="res.groups"><field name="name">Gate Operator</field><field name="privilege_id" ref="privilege_dock_booking"/><field name="implied_ids" eval="[(4, ref('base.group_user'))]"/></record>
+<record id="group_dock_operator" model="res.groups"><field name="name">Dock Operator</field><field name="privilege_id" ref="privilege_dock_booking"/><field name="implied_ids" eval="[(4, ref('base.group_user'))]"/></record>
+<record id="group_dock_manager" model="res.groups"><field name="name">Manager</field><field name="privilege_id" ref="privilege_dock_booking"/><field name="implied_ids" eval="[(4, ref('group_dock_scheduler')), (4, ref('group_dock_gate_operator')), (4, ref('group_dock_operator'))]"/></record>
+<record id="rule_dock_door_company" model="ir.rule"><field name="name">Dock door: active companies</field><field name="model_id" ref="model_gt_dock_door"/><field name="domain_force">[('company_id', 'in', company_ids)]</field></record>
+<record id="rule_dock_schedule_company" model="ir.rule"><field name="name">Dock schedule: active companies</field><field name="model_id" ref="model_gt_dock_schedule"/><field name="domain_force">[('company_id', 'in', company_ids)]</field></record>
+<record id="rule_dock_schedule_line_company" model="ir.rule"><field name="name">Dock schedule.line: active companies</field><field name="model_id" ref="model_gt_dock_schedule_line"/><field name="domain_force">[('company_id', 'in', company_ids)]</field></record>
+<record id="rule_dock_block_company" model="ir.rule"><field name="name">Dock block: active companies</field><field name="model_id" ref="model_gt_dock_block"/><field name="domain_force">[('company_id', 'in', company_ids)]</field></record>
+</odoo>
