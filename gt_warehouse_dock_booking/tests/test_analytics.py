@@ -438,6 +438,9 @@ class TestAnalytics(DockCase):
         self.env.flush_all()
         Report=self.env['gt.dock.booking.report']
         manager=self.users['manager']
+        export_group=self.env.ref('base.group_allow_export')
+        manager.write({'group_ids':[Command.link(export_group.id)]})
+        self.users['scheduler'].write({'group_ids':[Command.link(export_group.id)]})
         a=Report.with_user(manager).with_context(allowed_company_ids=[self.company_a.id])
         both=Report.with_user(manager).with_context(allowed_company_ids=[self.company_a.id,self.company_b.id])
         only_b=Report.with_user(manager).with_context(allowed_company_ids=[self.company_b.id])
